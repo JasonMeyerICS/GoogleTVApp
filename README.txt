@@ -22,6 +22,23 @@ Home leaves the app; open "Video Loop" from the Apps row to resume.
      MP4 (H.264/H.265) is the safest format.
    - Plug in the Chromecast (USB debugging on) and double-click install.bat.
 
+TEST PATTERNS (signal quality)
+   A second app, "Test Patterns", appears in the Apps row. It shows a new
+   pattern every 10 seconds, forever:
+     color bars, grayscale & color ramps (banding), black level, white
+     clipping, crosshatch geometry, overscan border, 1-px checkerboard and
+     lines (sharpness/scaling), chroma 4:4:4 vs 4:2:0, full red/green/blue/
+     white/black fields (dead pixels, uniformity), and a motion test with an
+     fps counter (dropped frames / HDMI dropouts).
+   Remote: Right/Left = next/previous, OK = pause on the current pattern,
+   Up/Down = hide/show the info box (output resolution, refresh rate).
+   Your own test images (png/jpg/webp) go in the "patterns" folder; they are
+   shown after the built-in patterns.
+   Start in this mode with:   install.bat patterns
+   The Chromecast boots back into whichever app was opened last.
+   Note: Google TV draws apps at 1920x1080 and upscales to 4K, so on a 4K
+   output the 1-px patterns are scaled; the info box warns when that happens.
+
 To change the videos later, update the "videos" folder and run install.bat again.
 
 To stop it starting at boot, uninstall it: Settings > Apps > Video Loop > Uninstall,

@@ -1,12 +1,20 @@
 @echo off
 setlocal EnableDelayedExpansion
 rem ------------------------------------------------------------------
-rem  Installs Video Loop on the Chromecast and copies the "videos" folder.
-rem  Run it again any time you change the videos.
+rem  Installs Video Loop on the Chromecast and copies the "videos" and
+rem  "patterns" folders. Run it again any time you change them.
+rem
+rem    install.bat            start in video mode
+rem    install.bat patterns   start in test-pattern mode
+rem
+rem  The Chromecast boots back into whichever mode was used last.
 rem ------------------------------------------------------------------
 cd /d "%~dp0"
 set PKG=local.videoloop
 set REMOTE=/sdcard/Android/data/%PKG%/files/videos
+set REMOTE_PAT=/sdcard/Android/data/%PKG%/files/patterns
+set START=.MainActivity
+if /i "%~1"=="patterns" set START=.TestPatternActivity
 
 set ADB=adb
 if exist "platform-tools\adb.exe" set ADB=platform-tools\adb.exe
@@ -51,8 +59,21 @@ for %%F in ("videos\*") do (
 )
 echo Copied !COUNT! video(s).
 
-"%ADB%" shell am start -n %PKG%/.MainActivity >nul
+rem Optional test images for Test Patterns mode
+"%ADB%" shell mkdir -p %REMOTE_PAT%
+"%ADB%" shell "rm -f %REMOTE_PAT%/*"
+set PCOUNT=0
+if exist "patterns\" (
+  for %%F in ("patterns\*") do (
+    set /a PCOUNT+=1
+    echo Copying %%~nxF ...
+    "%ADB%" push "%%F" "%REMOTE_PAT%/" >nul || echo   Failed to copy %%~nxF
+  )
+)
+echo Copied !PCOUNT! test image(s).
+
+"%ADB%" shell am start -n %PKG%/%START% >nul
 echo.
-echo Done. Video Loop is playing and will start by itself whenever the Chromecast boots.
+echo Done. It is running now and will start by itself whenever the Chromecast boots.
 echo You can unplug it from the PC now.
 pause
