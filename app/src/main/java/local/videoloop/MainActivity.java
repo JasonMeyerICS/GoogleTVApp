@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -17,7 +18,17 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
-import android.widget.VideoView;
+
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.PlayerView;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -36,6 +47,10 @@ import java.util.Locale;
  * Remote: Right / Next = next video, Left / Previous = previous video, OK = pause / resume.
  * The folder is re-scanned at the end of every loop, so new files are picked up automatically.
  * If there are no videos at all, it switches to Test Patterns instead.
+ *
+ * Playback uses Media3 ExoPlayer, which reads MKV/MP4/TS/WebM. Dolby (AC3/E-AC3) and DTS audio is
+ * sent through HDMI when the TV / receiver accepts it; otherwise the bundled FFmpeg decoder turns it
+ * into PCM, so it plays on any TV.
  */
 public class MainActivity extends Activity {
     private static final String TAG = "VideoLoop";
@@ -47,13 +62,16 @@ public class MainActivity extends Activity {
     private final List<File> playlist = new ArrayList<>();
     private final Runnable playNextRunnable = this::playNext;
 
-    private VideoView video;
+    private ExoPlayer player;
     private TextView message;
+    private TextView warning;
+    private final Runnable hideWarning = () -> warning.setVisibility(View.GONE);
     private int index = -1;
     private int errorsInARow = 0;
     private boolean permissionPending = false;
     private boolean switchedToPatterns = false;
 
+    @OptIn(markerClass = UnstableApi.class)   // setExtensionRendererMode
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -62,8 +80,19 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        video = new VideoView(this);
-        root.addView(video, new FrameLayout.LayoutParams(
+        // EXTENSION_RENDERER_MODE_ON: platform decoders / HDMI passthrough first, FFmpeg as fallback.
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
+        player = new ExoPlayer.Builder(this, renderers).build();
+        // Never show subtitles in a display loop.
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build());
+
+        PlayerView playerView = new PlayerView(this);
+        playerView.setUseController(false);
+        playerView.setPlayer(player);
+        root.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
         message = new TextView(this);
@@ -75,23 +104,45 @@ public class MainActivity extends Activity {
         root.addView(message, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // Small notice at the bottom, e.g. when a video's audio format can't be played.
+        warning = new TextView(this);
+        warning.setTextColor(Color.WHITE);
+        warning.setBackgroundColor(Color.argb(190, 0, 0, 0));
+        warning.setTextSize(16);
+        warning.setPadding(24, 12, 24, 12);
+        warning.setVisibility(View.GONE);
+        root.addView(warning, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+
         setContentView(root);
 
-        video.setOnCompletionListener(mp -> {
-            errorsInARow = 0;
-            playNext();
-        });
-        video.setOnErrorListener((mp, what, extra) -> {
-            Log.w(TAG, "Cannot play " + currentName() + " (" + what + "/" + extra + ")");
-            errorsInARow++;
-            // If nothing in the list plays, back off instead of spinning.
-            long delay = errorsInARow >= Math.max(1, playlist.size()) ? RETRY_EMPTY_MS : 500;
-            if (errorsInARow >= Math.max(1, playlist.size())) {
-                showMessage("None of the videos could be played.\nTry MP4 (H.264) files. Retrying...");
-                errorsInARow = 0;
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_ENDED) {
+                    errorsInARow = 0;
+                    playNext();
+                }
             }
-            handler.postDelayed(playNextRunnable, delay);
-            return true; // handled: don't show the system error dialog
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                Log.w(TAG, "Cannot play " + currentName() + " (" + error.getErrorCodeName() + ")", error);
+                errorsInARow++;
+                // If nothing in the list plays, back off instead of spinning.
+                long delay = errorsInARow >= Math.max(1, playlist.size()) ? RETRY_EMPTY_MS : 500;
+                if (errorsInARow >= Math.max(1, playlist.size())) {
+                    showMessage("None of the videos could be played.\nTry MP4 (H.264) files. Retrying...");
+                    errorsInARow = 0;
+                }
+                handler.postDelayed(playNextRunnable, delay);
+            }
+
+            @Override
+            public void onTracksChanged(Tracks tracks) {
+                checkAudio(tracks);
+            }
         });
 
         requestVideoPermissionIfNeeded();
@@ -110,7 +161,14 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(playNextRunnable);
-        video.stopPlayback();
+        player.stop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        handler.removeCallbacksAndMessages(null);
+        player.release();
     }
 
     @Override
@@ -139,7 +197,7 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                if (video.isPlaying()) video.pause(); else video.start();
+                player.setPlayWhenReady(!player.getPlayWhenReady());
                 return true;
             default:
                 return super.onKeyDown(keyCode, event);
@@ -153,7 +211,7 @@ public class MainActivity extends Activity {
             if (index + 1 >= playlist.size()) index = -1;   // wrap around to the first video
         }
         if (playlist.isEmpty()) {
-            video.stopPlayback();
+            player.stop();
             if (!permissionPending) {
                 switchToPatterns();
                 return;
@@ -171,8 +229,11 @@ public class MainActivity extends Activity {
         File f = playlist.get(index);
         Log.i(TAG, "Playing " + f);
         message.setVisibility(View.GONE);
-        video.setVideoPath(f.getAbsolutePath());
-        video.start();
+        handler.removeCallbacks(hideWarning);
+        warning.setVisibility(View.GONE);
+        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(f)));
+        player.prepare();
+        player.play();
     }
 
     /** No videos to play: show the test patterns instead of an empty screen. */
@@ -210,6 +271,32 @@ public class MainActivity extends Activity {
 
     private String currentName() {
         return (index >= 0 && index < playlist.size()) ? playlist.get(index).getName() : "?";
+    }
+
+    /**
+     * Warns when a video has audio but none of its audio tracks can be played (no decoder and the
+     * TV / receiver doesn't accept that format over HDMI), so silence isn't a mystery.
+     */
+    private void checkAudio(Tracks tracks) {
+        if (tracks.isEmpty() || !tracks.containsType(C.TRACK_TYPE_AUDIO)
+                || tracks.isTypeSupported(C.TRACK_TYPE_AUDIO)) {
+            return;
+        }
+        List<String> formats = new ArrayList<>();
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
+            for (int i = 0; i < group.length; i++) {
+                String mime = group.getTrackFormat(i).sampleMimeType;
+                if (mime != null && !formats.contains(mime)) formats.add(mime);
+            }
+        }
+        String text = "No sound: audio format " + formats + " is not supported by this device/TV."
+                + " Convert the audio to AAC.";
+        Log.w(TAG, currentName() + ": " + text);
+        warning.setText(currentName() + "\n" + text);
+        warning.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideWarning);
+        handler.postDelayed(hideWarning, 15_000);
     }
 
     private void showMessage(String text) {

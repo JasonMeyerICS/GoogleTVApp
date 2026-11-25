@@ -19,7 +19,9 @@ Home leaves the app; open "Video Loop" from the Apps row to resume.
 2) INSTALL
    - Put platform-tools (with adb.exe) in this folder.
    - Put your videos in the "videos" folder. They play in alphabetical order.
-     MP4 (H.264/H.265) is the safest format.
+     MP4 and MKV (H.264/H.265) both work. Audio in AAC, AC3, E-AC3 (Dolby
+     Digital Plus), DTS and TrueHD plays on any TV: it is sent through HDMI
+     when the TV/receiver supports it, otherwise decoded by the app.
    - Plug in the Chromecast (USB debugging on) and double-click install.bat.
 
 TEST PATTERNS (signal quality)

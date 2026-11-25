@@ -4,7 +4,8 @@ plugins {
 
 android {
     namespace 'local.videoloop'
-    compileSdk 35
+    // Media3 needs compileSdk 36+. targetSdk stays 35, so runtime behaviour is unchanged.
+    compileSdkVersion 'android-36.1'
 
     defaultConfig {
         applicationId 'local.videoloop'
@@ -12,10 +13,23 @@ android {
         targetSdk 35
         versionCode 2
         versionName '1.1'
+        // Chromecast with Google TV is 32-bit ARM; keep 64-bit ARM for newer Google TV devices.
+        // Drops the x86 copies of the FFmpeg native libraries to keep the APK small.
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
     }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // ExoPlayer: reads MKV/MP4/TS/WebM and passes Dolby/DTS audio through HDMI when the TV accepts it.
+    // Media3 is pinned to the version the Jellyfin FFmpeg decoder below is built against.
+    implementation 'androidx.media3:media3-exoplayer:1.9.0'
+    implementation 'androidx.media3:media3-ui:1.9.0'
+    // Software decoder for audio the Chromecast can't decode itself (AC3, E-AC3, DTS, TrueHD, ...),
+    // used when the TV / HDMI chain doesn't accept those formats either.
+    implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1'
 }
