@@ -17,6 +17,8 @@ set START=.MainActivity
 if /i "%~1"=="patterns" set START=.TestPatternActivity
 
 set ADB=adb
+if exist "%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" set "ADB=%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"
+if defined ANDROID_HOME if exist "%ANDROID_HOME%\platform-tools\adb.exe" set "ADB=%ANDROID_HOME%\platform-tools\adb.exe"
 if exist "platform-tools\adb.exe" set ADB=platform-tools\adb.exe
 "%ADB%" version >nul 2>&1 || (
   echo adb.exe not found. Download "SDK Platform-Tools for Windows" from

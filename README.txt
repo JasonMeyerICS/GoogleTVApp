@@ -24,15 +24,26 @@ Home leaves the app; open "Video Loop" from the Apps row to resume.
 
 TEST PATTERNS (signal quality)
    A second app, "Test Patterns", appears in the Apps row. It shows a new
-   pattern every 10 seconds, forever:
+   pattern every 10 seconds (adjustable), forever:
      color bars, grayscale & color ramps (banding), black level, white
      clipping, crosshatch geometry, overscan border, 1-px checkerboard and
      lines (sharpness/scaling), chroma 4:4:4 vs 4:2:0, full red/green/blue/
      white/black fields (dead pixels, uniformity), and a motion test with an
      fps counter (dropped frames / HDMI dropouts).
    Remote: Right/Left = next/previous, OK = pause on the current pattern,
-   Up = hide/show the info box (output resolution, refresh rate),
-   Down = hide/show the timer, hold Back = reset the timer to zero.
+   Up/Down = more/less time per pattern (3, 5, 10, 15, 30, 60 or 120 s;
+   remembered across reboots),
+   hold Up = hide/show the info box (output resolution, refresh rate),
+   hold Down = hide/show the timer, hold OK = audio test tone on/off,
+   Back = restart at the first pattern and reset the timer to zero.
+   Home leaves the app.
+
+   AUDIO TEST SWEEP: a sine-wave frequency sweep from 20 Hz up to 20 kHz
+   (logarithmic, 10 seconds, then it starts again) at -18 dBFS (EBU line-up
+   level) on both left and right channels plays while Test Patterns is open.
+   It is on by default (this setting is remembered across reboots), so it
+   works with no remote. Use it to check that audio reaches the TV /
+   receiver and to hear rattles, dropouts or missing bass/treble.
 
    SYNC TIMER: a large count-up timer (HH:MM:SS.mmm) sits at the top of every
    pattern and image, with a frame number and the time of day under it. It
@@ -45,6 +56,17 @@ TEST PATTERNS (signal quality)
    shown after the built-in patterns.
    Start in this mode with:   install.bat patterns
    The Chromecast boots back into whichever app was opened last.
+
+   SWITCHING MODES WITHOUT A REMOTE: Google TV only shows one tile per app,
+   so "Test Patterns" may not appear in the Apps row. To switch between
+   Video Loop and Test Patterns, do a quick re-plug: unplug the Chromecast
+   within 2 minutes of the video/pattern appearing, then plug it back in.
+   It comes up in the other mode. If it runs longer than 2 minutes (e.g. a
+   normal power outage), it keeps the same mode on the next boot.
+
+   NO VIDEOS = TEST PATTERNS: if the videos folder is empty, Video Loop goes
+   straight to Test Patterns instead. Add videos and run install.bat to get
+   back to video mode.
    Note: Google TV draws apps at 1920x1080 and upscales to 4K, so on a 4K
    output the 1-px patterns are scaled; the info box warns when that happens.
 

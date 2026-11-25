@@ -9,6 +9,7 @@ import android.view.Display;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.Toast;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -24,20 +25,27 @@ import java.util.Locale;
  *   /sdcard/Android/data/local.videoloop/files/patterns   (install.bat copies the "patterns" folder here)
  *   /sdcard/Pictures/TestPatterns
  *
- * Remote: Right / Left = next / previous, OK = pause rotation,
- *         Up = show / hide the info box, Down = show / hide the timer, Back (hold) = reset the timer.
+ * An audio test sweep (20 Hz to 20 kHz, repeating) plays while this screen is open (on by default; the choice is remembered).
+ *
+ * Remote: Right / Left = next / previous, OK = pause rotation, OK (hold) = tone on / off,
+ *         Up / Down = more / less time per pattern, Up (hold) = info box on / off,
+ *         Down (hold) = timer on / off, Back = restart at the first pattern and reset the timer.
+ *         (Home leaves the app.)
  */
 public class TestPatternActivity extends Activity {
-    /** How long each pattern stays on screen. */
-    private static final long INTERVAL_MS = 10_000;
+    /** Choices for how long each pattern stays on screen, in seconds. */
+    private static final int[] SECONDS_STEPS = {3, 5, 10, 15, 30, 60, 120};
     private static final List<String> IMAGE_EXT = Arrays.asList(".png", ".jpg", ".jpeg", ".webp", ".bmp");
-
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable advance = () -> { show(index + 1); schedule(); };
 
     private PatternView view;
     private int index = 0;
     private boolean paused = false;
+    private int seconds = 10;
+    private Toast toast;
+    private final TonePlayer tone = new TonePlayer();
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable advance = () -> { show(index + 1); schedule(); };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,6 +62,8 @@ public class TestPatternActivity extends Activity {
         Prefs.setMode(this, Prefs.MODE_PATTERNS);
         Util.hideSystemUi(this);
         view.setImages(scanImages());
+        seconds = Prefs.patternSeconds(this);
+        if (Prefs.toneEnabled(this)) tone.start();
         show(index);
         schedule();
     }
@@ -62,6 +72,7 @@ public class TestPatternActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(advance);
+        tone.stop();
     }
 
     @Override
@@ -81,18 +92,18 @@ public class TestPatternActivity extends Activity {
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
+                event.startTracking();   // short press = pause (onKeyUp), hold = tone (onKeyLongPress)
+                return true;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                paused = !paused;
-                updateStatus();
-                schedule();
-                return true;
-            case KeyEvent.KEYCODE_DPAD_DOWN:
-                view.toggleTimer();
-                return true;
-            case KeyEvent.KEYCODE_BACK:
-                event.startTracking();   // so a long press reaches onKeyLongPress
+                togglePause();
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                event.startTracking();   // short press = time (onKeyUp), hold = info / timer (onKeyLongPress)
+                return true;
+            case KeyEvent.KEYCODE_BACK:
+                if (event.getRepeatCount() == 0) restart();
+                return true;
             case KeyEvent.KEYCODE_MENU:
             case KeyEvent.KEYCODE_INFO:
                 view.toggleOverlay();
@@ -104,8 +115,16 @@ public class TestPatternActivity extends Activity {
 
     @Override
     public boolean onKeyLongPress(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            view.resetTimer();
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            view.toggleOverlay();
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            view.toggleTimer();
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+            toggleTone();
             return true;
         }
         return super.onKeyLongPress(keyCode, event);
@@ -113,13 +132,65 @@ public class TestPatternActivity extends Activity {
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
-        // A short Back press still leaves the app as usual.
-        if (keyCode == KeyEvent.KEYCODE_BACK && event.isTracking() && !event.isCanceled()
-                && (event.getFlags() & KeyEvent.FLAG_CANCELED_LONG_PRESS) == 0) {
-            finish();
-            return true;
+        boolean shortPress = event.isTracking() && !event.isCanceled()
+                && (event.getFlags() & KeyEvent.FLAG_CANCELED_LONG_PRESS) == 0;
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK:
+                return true;   // handled on key down; don't let the system close the app
+            case KeyEvent.KEYCODE_DPAD_UP:
+                if (shortPress) changeSeconds(+1);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (shortPress) changeSeconds(-1);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+                if (shortPress) togglePause();
+                return true;
+            default:
+                return super.onKeyUp(keyCode, event);
         }
-        return super.onKeyUp(keyCode, event);
+    }
+
+    /** Back: start over at the first pattern, with the sync timer at zero. */
+    private void restart() {
+        paused = false;
+        view.resetTimer();
+        show(0);
+        schedule();
+        flash("Restarted at pattern 1");
+    }
+
+    /** Step the time per pattern up (+1) or down (-1) through SECONDS_STEPS. */
+    private void changeSeconds(int direction) {
+        int pos = 0;
+        while (pos < SECONDS_STEPS.length - 1 && SECONDS_STEPS[pos] < seconds) pos++;
+        pos = Math.max(0, Math.min(SECONDS_STEPS.length - 1, pos + direction));
+        seconds = SECONDS_STEPS[pos];
+        Prefs.setPatternSeconds(this, seconds);
+        updateStatus();
+        schedule();   // restart the countdown with the new time
+        flash("Each pattern: " + seconds + " s");
+    }
+
+    /** Short on-screen confirmation, visible even when the info box is hidden. */
+    private void flash(String text) {
+        if (toast != null) toast.cancel();
+        toast = Toast.makeText(this, text, Toast.LENGTH_SHORT);
+        toast.show();
+    }
+
+    private void togglePause() {
+        paused = !paused;
+        updateStatus();
+        schedule();
+    }
+
+    private void toggleTone() {
+        boolean on = !tone.isPlaying();
+        if (on) tone.start(); else tone.stop();
+        Prefs.setToneEnabled(this, on);
+        updateStatus();
     }
 
     private void show(int i) {
@@ -131,7 +202,7 @@ public class TestPatternActivity extends Activity {
 
     private void schedule() {
         handler.removeCallbacks(advance);
-        if (!paused) handler.postDelayed(advance, INTERVAL_MS);
+        if (!paused) handler.postDelayed(advance, seconds * 1000L);
     }
 
     @SuppressWarnings("deprecation")
@@ -145,9 +216,11 @@ public class TestPatternActivity extends Activity {
             output += "  (upscaled: 1-px patterns not pixel-exact)";
         }
         String state = paused ? "PAUSED - press OK to resume"
-                : "Next in " + (INTERVAL_MS / 1000) + " s";
-        view.setStatus(String.format(Locale.US, "%d/%d  %s\n%s\n%s   |   </> change  OK pause  Up info  Down timer  hold Back reset",
-                index + 1, view.count(), view.name(index), output, state));
+                : "Each pattern " + seconds + " s (Up/Down to change)";
+        String audio = tone.isPlaying() ? TonePlayer.describe() + " ON" : "Tone OFF";
+        view.setStatus(String.format(Locale.US,
+                "%d/%d  %s\n%s\n%s   %s\n</> change  Up/Dn time  OK pause  hold OK tone  hold Up info  hold Dn timer  Back restart",
+                index + 1, view.count(), view.name(index), output, state, audio));
     }
 
     private List<File> scanImages() {

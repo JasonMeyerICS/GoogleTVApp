@@ -2,6 +2,7 @@ package local.videoloop;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
@@ -34,6 +35,7 @@ import java.util.Locale;
  *
  * Remote: Right / Next = next video, Left / Previous = previous video, OK = pause / resume.
  * The folder is re-scanned at the end of every loop, so new files are picked up automatically.
+ * If there are no videos at all, it switches to Test Patterns instead.
  */
 public class MainActivity extends Activity {
     private static final String TAG = "VideoLoop";
@@ -49,6 +51,8 @@ public class MainActivity extends Activity {
     private TextView message;
     private int index = -1;
     private int errorsInARow = 0;
+    private boolean permissionPending = false;
+    private boolean switchedToPatterns = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -112,6 +116,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        permissionPending = false;
         playlist.clear();   // rescan now that the Movies folder may be readable
         index = -1;
         playNext();
@@ -149,6 +154,11 @@ public class MainActivity extends Activity {
         }
         if (playlist.isEmpty()) {
             video.stopPlayback();
+            if (!permissionPending) {
+                switchToPatterns();
+                return;
+            }
+            // Still waiting for the storage permission: the Movies folder may hold videos.
             showMessage("No videos found.\n\nCopy videos to:\n" + videoDirs().get(0).getAbsolutePath()
                     + "\nor\n" + videoDirs().get(1).getAbsolutePath()
                     + "\n\n(install.bat does this for you)");
@@ -163,6 +173,15 @@ public class MainActivity extends Activity {
         message.setVisibility(View.GONE);
         video.setVideoPath(f.getAbsolutePath());
         video.start();
+    }
+
+    /** No videos to play: show the test patterns instead of an empty screen. */
+    private void switchToPatterns() {
+        if (switchedToPatterns) return;
+        switchedToPatterns = true;
+        Log.i(TAG, "No videos found, switching to test patterns");
+        startActivity(new Intent(this, TestPatternActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        finish();
     }
 
     private void scan() {
@@ -203,6 +222,7 @@ public class MainActivity extends Activity {
                 ? Manifest.permission.READ_MEDIA_VIDEO
                 : Manifest.permission.READ_EXTERNAL_STORAGE;
         if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+            permissionPending = true;
             requestPermissions(new String[]{perm}, 1);
         }
     }
