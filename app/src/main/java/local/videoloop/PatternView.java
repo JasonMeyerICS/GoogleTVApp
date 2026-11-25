@@ -14,7 +14,9 @@ import android.graphics.Typeface;
 import android.view.View;
 
 import java.io.File;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -63,6 +65,13 @@ public class PatternView extends View {
     private int index = 0;
     private String status = "";
     private boolean overlay = true;
+
+    // Count-up timer for stream sync / latency checks. Runs continuously, not reset by pattern changes.
+    private boolean timer = true;
+    private long timerStartNanos = System.nanoTime();
+    private long timerFrames = 0;
+    private final SimpleDateFormat clockFormat = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
+    private final Date clockDate = new Date();
 
     private long frame = 0;
     private final long[] frameTimes = new long[61];
@@ -116,6 +125,10 @@ public class PatternView extends View {
 
     void toggleOverlay() { overlay = !overlay; invalidate(); }
 
+    void toggleTimer() { timer = !timer; invalidate(); }
+
+    void resetTimer() { timerStartNanos = System.nanoTime(); timerFrames = 0; invalidate(); }
+
     // ---------------------------------------------------------------- drawing
 
     @Override
@@ -140,7 +153,10 @@ public class PatternView extends View {
             case P_MOTION: drawMotion(c, w, h); break;
             default: drawImage(c, w, h); break;
         }
+        if (timer) drawTimer(c, w, h);
         if (overlay) drawOverlay(c, w, h);
+        // Redraw every display frame while something on screen is moving.
+        if (timer || index == P_MOTION) postInvalidateOnAnimation();
     }
 
     private void drawBars(Canvas c, int w, int h) {
@@ -206,7 +222,7 @@ public class PatternView extends View {
         label(c, black
                 ? "Black level: background is 0. Ideally you can just see the 2-4 squares; 1 may vanish."
                 : "White clipping: background is 255. Ideally you can see 250-253 apart from the background.",
-                w / 2f, h * 0.12f, true);
+                w / 2f, h * 0.205f, true);
     }
 
     private void drawGrid(Canvas c, int w, int h) {
@@ -302,7 +318,7 @@ public class PatternView extends View {
         int barW = Math.max(4, w / 60);
         int speed = Math.max(1, w / 240);
         int x = (int) ((f * speed) % (w + barW)) - barW;
-        rect(c, x, h / 5, x + barW, h * 3 / 4, W);
+        rect(c, x, Math.round(h * 0.27f), x + barW, h * 3 / 4, W);
 
         int n = 60;
         int top = Math.round(h * 0.80f), bottom = Math.round(h * 0.86f);
@@ -322,11 +338,10 @@ public class PatternView extends View {
         }
         text.setColor(W);
         text.setTextSize(h / 30f);
-        label(c, String.format(Locale.US, "frame %d    %.1f fps", f, fps), w / 2f, h * 0.12f, true);
+        label(c, String.format(Locale.US, "%.1f fps", fps), w / 2f, h * 0.24f, true);
         text.setTextSize(h / 45f);
         label(c, "The bar should glide smoothly and one box should light at a time. Jumps or skipped boxes = dropped frames.",
                 w / 2f, h * 0.93f, true);
-        postInvalidateOnAnimation();
     }
 
     private void drawImage(Canvas c, int w, int h) {
@@ -349,6 +364,38 @@ public class PatternView extends View {
         int l = (w - dw) / 2, t = (h - dh) / 2;
         imagePaint.setFilterBitmap(dw != image.getWidth() || dh != image.getHeight());
         c.drawBitmap(image, null, new Rect(l, t, l + dw, t + dh), imagePaint);
+    }
+
+    /**
+     * Large count-up timer, top centre. Every frame shows a unique time + frame number, so a photo
+     * of two screens (or a capture of the stream next to the source) shows the exact offset.
+     */
+    private void drawTimer(Canvas c, int w, int h) {
+        long ms = (System.nanoTime() - timerStartNanos) / 1_000_000L;
+        String main = String.format(Locale.US, "%02d:%02d:%02d.%03d",
+                ms / 3_600_000L, (ms / 60_000L) % 60, (ms / 1000L) % 60, ms % 1000);
+        clockDate.setTime(System.currentTimeMillis());
+        String sub = String.format(Locale.US, "frame %07d   clock %s", timerFrames++, clockFormat.format(clockDate));
+
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(h / 16f);
+        float mainW = text.measureText(main), mainH = text.getFontSpacing();
+        text.setTextSize(h / 40f);
+        float subW = text.measureText(sub), subH = text.getFontSpacing();
+
+        float pad = h / 90f;
+        float boxW = Math.max(mainW, subW) + 4 * pad;
+        float top = h * 0.06f, bottom = top + mainH + subH + 2 * pad;
+        fill.setShader(null);
+        fill.setColor(B);
+        c.drawRect(w / 2f - boxW / 2, top, w / 2f + boxW / 2, bottom, fill);
+
+        text.setTextSize(h / 16f);
+        text.setColor(W);
+        c.drawText(main, w / 2f, top + pad + mainH - text.descent(), text);
+        text.setTextSize(h / 40f);
+        text.setColor(rgb(200, 200, 200));
+        c.drawText(sub, w / 2f, bottom - pad - text.descent(), text);
     }
 
     private void drawOverlay(Canvas c, int w, int h) {
@@ -402,7 +449,7 @@ public class PatternView extends View {
 
     private void caption(Canvas c, int w, int h, String s) {
         text.setTextSize(h / 42f);
-        tag(c, s, w / 2f, h * 0.12f);
+        tag(c, s, w / 2f, h * 0.22f);
     }
 
     private static int rgb(int r, int g, int b) { return Color.rgb(r, g, b); }

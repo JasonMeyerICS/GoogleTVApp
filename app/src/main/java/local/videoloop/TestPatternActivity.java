@@ -24,7 +24,8 @@ import java.util.Locale;
  *   /sdcard/Android/data/local.videoloop/files/patterns   (install.bat copies the "patterns" folder here)
  *   /sdcard/Pictures/TestPatterns
  *
- * Remote: Right / Left = next / previous, OK = pause rotation, Up / Down = show / hide the info box.
+ * Remote: Right / Left = next / previous, OK = pause rotation,
+ *         Up = show / hide the info box, Down = show / hide the timer, Back (hold) = reset the timer.
  */
 public class TestPatternActivity extends Activity {
     /** How long each pattern stays on screen. */
@@ -85,8 +86,13 @@ public class TestPatternActivity extends Activity {
                 updateStatus();
                 schedule();
                 return true;
-            case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
+                view.toggleTimer();
+                return true;
+            case KeyEvent.KEYCODE_BACK:
+                event.startTracking();   // so a long press reaches onKeyLongPress
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_MENU:
             case KeyEvent.KEYCODE_INFO:
                 view.toggleOverlay();
@@ -94,6 +100,26 @@ public class TestPatternActivity extends Activity {
             default:
                 return super.onKeyDown(keyCode, event);
         }
+    }
+
+    @Override
+    public boolean onKeyLongPress(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            view.resetTimer();
+            return true;
+        }
+        return super.onKeyLongPress(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        // A short Back press still leaves the app as usual.
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.isTracking() && !event.isCanceled()
+                && (event.getFlags() & KeyEvent.FLAG_CANCELED_LONG_PRESS) == 0) {
+            finish();
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
     }
 
     private void show(int i) {
@@ -120,7 +146,7 @@ public class TestPatternActivity extends Activity {
         }
         String state = paused ? "PAUSED - press OK to resume"
                 : "Next in " + (INTERVAL_MS / 1000) + " s";
-        view.setStatus(String.format(Locale.US, "%d/%d  %s\n%s\n%s   |   </> change   OK pause   Up/Down hide",
+        view.setStatus(String.format(Locale.US, "%d/%d  %s\n%s\n%s   |   </> change  OK pause  Up info  Down timer  hold Back reset",
                 index + 1, view.count(), view.name(index), output, state));
     }
 

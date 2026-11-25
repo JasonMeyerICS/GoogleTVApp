@@ -31,7 +31,16 @@ TEST PATTERNS (signal quality)
      white/black fields (dead pixels, uniformity), and a motion test with an
      fps counter (dropped frames / HDMI dropouts).
    Remote: Right/Left = next/previous, OK = pause on the current pattern,
-   Up/Down = hide/show the info box (output resolution, refresh rate).
+   Up = hide/show the info box (output resolution, refresh rate),
+   Down = hide/show the timer, hold Back = reset the timer to zero.
+
+   SYNC TIMER: a large count-up timer (HH:MM:SS.mmm) sits at the top of every
+   pattern and image, with a frame number and the time of day under it. It
+   keeps running across pattern changes. To measure delay or check sync,
+   photograph the TV next to another screen (or the stream's output) in one
+   shot: the difference between the two readings is the offset. The time of
+   day lets you compare several Chromecasts, since they all set their clocks
+   from the internet.
    Your own test images (png/jpg/webp) go in the "patterns" folder; they are
    shown after the built-in patterns.
    Start in this mode with:   install.bat patterns
