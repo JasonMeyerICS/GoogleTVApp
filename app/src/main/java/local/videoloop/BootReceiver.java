@@ -21,6 +21,15 @@ public class BootReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
+            // An update closes the running app; reopen the mode that was showing (no re-plug logic).
+            Context app = context.getApplicationContext();
+            boolean patterns = Prefs.MODE_PATTERNS.equals(Prefs.mode(app));
+            Log.i(TAG, "App updated, reopening " + (patterns ? "patterns" : "video"));
+            app.startActivity(new Intent(app, patterns ? TestPatternActivity.class : MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            return;
+        }
         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
         final PendingResult pending = goAsync();
         final Context app = context.getApplicationContext();

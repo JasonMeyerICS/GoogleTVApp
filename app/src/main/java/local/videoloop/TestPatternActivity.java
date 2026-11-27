@@ -101,7 +101,6 @@ public class TestPatternActivity extends Activity {
         seconds = Prefs.patternSeconds(this);
         tone.setType(Prefs.toneType(this));
         tone.setLevel(Prefs.toneLevel(this));
-        if (Prefs.toneEnabled(this)) tone.start();
         show(index);
         schedule();
         handler.post(speakerTick);
@@ -176,7 +175,7 @@ public class TestPatternActivity extends Activity {
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
                 || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             toggleTone();
-            flash(tone.isPlaying() ? "Tone on" : "Tone off");
+            flash(Prefs.toneEnabled(this) ? "Tone on" : "Tone off");
             return true;
         }
         return super.onKeyLongPress(keyCode, event);
@@ -221,7 +220,7 @@ public class TestPatternActivity extends Activity {
         p.action("Reset sync timer", view::resetTimer);
 
         p.header("Audio test");
-        p.choice("Tone", tone.isPlaying() ? "On" : "Off", d -> toggleTone());
+        p.choice("Tone", Prefs.toneEnabled(this) ? "On" : "Off", d -> toggleTone());
         p.choice("Signal", TonePlayer.TYPE_NAMES[tone.type()], d -> {
             int t = MenuSections.wrap(tone.type() + d, TonePlayer.TYPE_NAMES.length);
             tone.setType(t);
@@ -313,16 +312,28 @@ public class TestPatternActivity extends Activity {
     }
 
     private void toggleTone() {
-        boolean on = !tone.isPlaying();
-        if (on) tone.start(); else tone.stop();
-        Prefs.setToneEnabled(this, on);
+        Prefs.setToneEnabled(this, !Prefs.toneEnabled(this));
+        updateAudio();
         updateStatus();
+    }
+
+    /**
+     * Plays the chosen tone if it is switched on. The A/V sync pattern always plays its beep (the
+     * test needs it), then the previous setting comes back on the next pattern.
+     */
+    private void updateAudio() {
+        boolean av = index == PatternView.P_AVSYNC;
+        tone.setAvSync(av);
+        boolean want = av || Prefs.toneEnabled(this);
+        if (want && !tone.isPlaying()) tone.start();
+        else if (!want && tone.isPlaying()) tone.stop();
     }
 
     private void show(int i) {
         int n = view.count();
         index = ((i % n) + n) % n;
         view.show(index);
+        updateAudio();
         updateStatus();
         menu.refresh();
     }

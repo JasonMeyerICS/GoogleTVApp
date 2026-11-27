@@ -28,7 +28,14 @@ public class PatternView extends View {
 
     static final int P_BARS = 0, P_GRAY = 1, P_BLACK = 2, P_WHITE = 3, P_GRID = 4, P_OVERSCAN = 5,
             P_CHECKER = 6, P_LINES = 7, P_CHROMA = 8, P_FULL_WHITE = 9, P_FULL_BLACK = 10,
-            P_RED = 11, P_GREEN = 12, P_BLUE = 13, P_MOTION = 14;
+            P_RED = 11, P_GREEN = 12, P_BLUE = 13, P_MOTION = 14,
+            P_FRAMESKIP = 15, P_PAN = 16, P_BLUR = 17, P_ZONE = 18, P_AVSYNC = 19,
+            P_GRAY5 = 20, P_GRAY20 = 21, P_GRAY50 = 22, P_GAMMA = 23, P_SATURATION = 24,
+            P_TEXT = 25, P_CYCLE = 26;
+
+    /** A/V sync: flash length, and the estimated time from drawing a frame to it leaving HDMI. */
+    static final long AV_FLASH_NS = 40_000_000L;
+    private static final int AV_PIPELINE_FRAMES = 2;
 
     static final String[] BUILT_IN = {
             "Color bars (SMPTE-style)",
@@ -46,6 +53,18 @@ public class PatternView extends View {
             "Full field: green",
             "Full field: blue",
             "Motion / dropped frames",
+            "Frame-skip checker",
+            "Panning bars & ticker (judder)",
+            "Motion blur speeds",
+            "Animated zone plate",
+            "A/V sync (flash + beep)",
+            "Gray field 5% (uniformity)",
+            "Gray field 20% (uniformity)",
+            "Gray field 50% (uniformity)",
+            "Gamma check",
+            "Saturation steps",
+            "Small-text readability",
+            "Color cycle (OLED care)",
     };
 
     private static final int W = Color.WHITE, B = Color.BLACK;
@@ -55,6 +74,13 @@ public class PatternView extends View {
     private final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint imagePaint = new Paint();
+    private final Paint sans = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final float[] hsv = {0, 1, 1};
+
+    /** When the current pattern appeared; animations run on elapsed time, not frame counts. */
+    private long shownAt = System.nanoTime();
+    private float refreshHz = 60f;
 
     private final BitmapShader checker1, vLines1, hLines1, vLines2, hLines2, chromaRB, chromaRG, chromaMG;
 
@@ -87,6 +113,9 @@ public class PatternView extends View {
         circle.setStyle(Paint.Style.STROKE);
         circle.setColor(W);
         text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        sans.setTypeface(Typeface.SANS_SERIF);
+        ring.setStyle(Paint.Style.STROKE);
+        ring.setColor(B);
 
         checker1 = shader(2, 2, new int[]{W, B, B, W});
         vLines1 = shader(2, 1, new int[]{W, B});
@@ -116,6 +145,7 @@ public class PatternView extends View {
 
     void show(int i) {
         index = i;
+        shownAt = System.nanoTime();
         frame = 0;
         ftCount = 0;
         invalidate();
@@ -139,6 +169,8 @@ public class PatternView extends View {
     protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
+        android.view.Display display = getDisplay();
+        if (display != null && display.getRefreshRate() > 1) refreshHz = display.getRefreshRate();
         switch (index) {
             case P_BARS: drawBars(c, w, h); break;
             case P_GRAY: drawGray(c, w, h); break;
@@ -155,12 +187,265 @@ public class PatternView extends View {
             case P_GREEN: rect(c, 0, 0, w, h, Color.GREEN); break;
             case P_BLUE: rect(c, 0, 0, w, h, Color.BLUE); break;
             case P_MOTION: drawMotion(c, w, h); break;
+            case P_FRAMESKIP: drawFrameSkip(c, w, h); break;
+            case P_PAN: drawPan(c, w, h); break;
+            case P_BLUR: drawBlur(c, w, h); break;
+            case P_ZONE: drawZonePlate(c, w, h); break;
+            case P_AVSYNC: drawAvSync(c, w, h); break;
+            case P_GRAY5: rect(c, 0, 0, w, h, rgb(13, 13, 13)); break;
+            case P_GRAY20: rect(c, 0, 0, w, h, rgb(51, 51, 51)); break;
+            case P_GRAY50: rect(c, 0, 0, w, h, rgb(128, 128, 128)); break;
+            case P_GAMMA: drawGamma(c, w, h); break;
+            case P_SATURATION: drawSaturation(c, w, h); break;
+            case P_TEXT: drawTextSizes(c, w, h); break;
+            case P_CYCLE: drawColorCycle(c, w, h); break;
             default: drawImage(c, w, h); break;
         }
         if (timer) drawTimer(c, w, h);
         if (overlay) drawOverlay(c, w, h);
         // Redraw every display frame while something on screen is moving.
-        if (timer || index == P_MOTION) postInvalidateOnAnimation();
+        if (timer || animated()) postInvalidateOnAnimation();
+    }
+
+    private boolean animated() {
+        switch (index) {
+            case P_MOTION: case P_FRAMESKIP: case P_PAN: case P_BLUR: case P_ZONE: case P_AVSYNC: case P_CYCLE:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private double elapsedSeconds() { return (System.nanoTime() - shownAt) / 1e9; }
+
+    // ---------------------------------------------------------------- motion / timing patterns
+
+    /**
+     * One box lights per display refresh, chosen from elapsed time. In a photo (1/15 s or slower) the
+     * lit boxes form an unbroken run; a gap is a dropped frame, a brighter box a repeated frame.
+     */
+    private void drawFrameSkip(Canvas c, int w, int h) {
+        rect(c, 0, 0, w, h, B);
+        int cols = 15, rows = 4, n = cols * rows;
+        long f = Math.round((System.nanoTime() - shownAt) * refreshHz / 1e9);
+        int lit = (int) (f % n);
+        float cell = Math.min(w * 0.86f / cols, h * 0.5f / rows);
+        float x0 = (w - cols * cell) / 2f, y0 = h * 0.3f, inset = cell * 0.08f;
+        sans.setTextAlign(Paint.Align.CENTER);
+        sans.setTextSize(cell * 0.28f);
+        for (int i = 0; i < n; i++) {
+            float l = x0 + (i % cols) * cell + inset, t = y0 + (i / cols) * cell + inset;
+            fill.setShader(null);
+            fill.setColor(i == lit ? W : rgb(45, 45, 45));
+            c.drawRect(l, t, l + cell - 2 * inset, t + cell - 2 * inset, fill);
+            sans.setColor(i == lit ? B : rgb(110, 110, 110));
+            c.drawText(String.valueOf(i + 1), l + (cell - 2 * inset) / 2f, t + (cell - 2 * inset) / 2f + cell * 0.1f, sans);
+        }
+        text.setColor(W);
+        text.setTextSize(h / 30f);
+        label(c, String.format(Locale.US, "%.2f Hz  -  one box per refresh", refreshHz), w / 2f, h * 0.25f, true);
+        text.setTextSize(h / 48f);
+        label(c, "Photograph at 1/15 s or slower: lit boxes should form an unbroken run.", w / 2f, y0 + rows * cell + h / 22f, true);
+        label(c, "A gap = dropped frame. A brighter box = repeated frame.", w / 2f, y0 + rows * cell + h / 22f + h / 34f, true);
+    }
+
+    /** Bars and text panning at constant speed: shows judder, stutter and frame-rate mismatch. */
+    private void drawPan(Canvas c, int w, int h) {
+        rect(c, 0, 0, w, h, rgb(20, 20, 20));
+        double t = elapsedSeconds();
+        float barSpeed = w / 4f, textSpeed = w / 8f;
+
+        int top = Math.round(h * 0.27f), bottom = Math.round(h * 0.55f);
+        int barW = Math.max(4, w / 48), period = barW * 3;
+        float off = (float) ((t * barSpeed) % period);
+        fill.setShader(null);
+        fill.setColor(W);
+        for (float x = off - period; x < w; x += period) c.drawRect(x, top, x + barW, bottom, fill);
+
+        String ticker = "   THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG  0123456789  •";
+        sans.setTextSize(h / 12f);
+        sans.setColor(W);
+        sans.setTextAlign(Paint.Align.LEFT);
+        float tw = sans.measureText(ticker);
+        float tOff = (float) ((t * textSpeed) % tw);
+        float ty = h * 0.72f;
+        rect(c, 0, Math.round(ty - h / 12f), w, Math.round(ty + h / 40f), rgb(0, 40, 90));
+        for (float x = -tOff; x < w; x += tw) c.drawText(ticker, x, ty, sans);
+
+        text.setTextSize(h / 40f);
+        tag(c, String.format(Locale.US, "Bars %.0f px/s", barSpeed), w / 2f, top - h / 50f);
+        tag(c, String.format(Locale.US, "Ticker %.0f px/s", textSpeed), w / 2f, ty + h / 14f);
+        text.setColor(W);
+        text.setTextSize(h / 48f);
+        label(c, "Movement should be perfectly even. Regular stutter = judder / frame-rate mismatch.",
+                w / 2f, h * 0.24f, true);
+    }
+
+    /** The same object at three speeds on mid-gray: shows motion blur and ghosting / overdrive halos. */
+    private void drawBlur(Canvas c, int w, int h) {
+        rect(c, 0, 0, w, h, rgb(128, 128, 128));
+        double t = elapsedSeconds();
+        float[] speeds = {w / 8f, w / 4f, w / 2f};
+        float laneH = h * 0.15f, firstTop = h * 0.26f, s = laneH * 0.7f;
+        text.setTextSize(h / 42f);
+        for (int i = 0; i < speeds.length; i++) {
+            float top = firstTop + i * (laneH + h * 0.02f);
+            rect(c, 0, Math.round(top), w, Math.round(top + laneH), rgb(110, 110, 110));
+            float x = (float) ((t * speeds[i]) % (w + s)) - s;
+            drawMover(c, x, top + (laneH - s) / 2f, s);
+            text.setColor(W);
+            label(c, String.format(Locale.US, "%.0f px/s", speeds[i]), w * 0.01f, top + h / 34f, false);
+        }
+        text.setColor(W);
+        text.setTextSize(h / 48f);
+        label(c, "Sharp edges = little motion blur. Trails or bright/dark halos behind it = ghosting / overdrive.",
+                w / 2f, firstTop + 3 * (laneH + h * 0.02f) + h / 40f, true);
+    }
+
+    /** Test object: black-edged white square with a 2x2 checker and a red dot. */
+    private void drawMover(Canvas c, float x, float y, float s) {
+        fill.setShader(null);
+        fill.setColor(B);
+        c.drawRect(x, y, x + s, y + s, fill);
+        float e = s * 0.08f, in = s - 2 * e, half = in / 2f;
+        fill.setColor(W);
+        c.drawRect(x + e, y + e, x + e + half, y + e + half, fill);
+        c.drawRect(x + e + half, y + e + half, x + s - e, y + s - e, fill);
+        fill.setColor(rgb(20, 20, 20));
+        c.drawRect(x + e + half, y + e, x + s - e, y + e + half, fill);
+        c.drawRect(x + e, y + e + half, x + e + half, y + s - e, fill);
+        circle.setStyle(Paint.Style.FILL);
+        circle.setColor(Color.RED);
+        c.drawCircle(x + s / 2f, y + s / 2f, s * 0.12f, circle);
+        circle.setStyle(Paint.Style.STROKE);
+        circle.setColor(W);
+    }
+
+    /** Fresnel zone plate whose scale breathes slowly; rings get finer towards the edge. */
+    private void drawZonePlate(Canvas c, int w, int h) {
+        rect(c, 0, 0, w, h, W);
+        double scale = 1 + 0.35 * Math.sin(elapsedSeconds() * 2 * Math.PI / 8);
+        double r1 = h * 0.045 * scale;
+        float cx = w / 2f, cy = h / 2f;
+        double rMax = Math.hypot(cx, cy);
+        for (int n = 1; ; n += 2) {
+            double ri = r1 * Math.sqrt(n), ro = r1 * Math.sqrt(n + 1);
+            if (ri > rMax || ro - ri < 0.5) break;
+            ring.setStrokeWidth((float) (ro - ri));
+            c.drawCircle(cx, cy, (float) ((ri + ro) / 2), ring);
+        }
+        caption(c, w, h, "Rings should fade smoothly to gray at the edges. Extra ring patterns (moire) = scaling or sharpening.");
+    }
+
+    /**
+     * White flash every second, in step with the beep from TonePlayer (both aligned to whole seconds
+     * of System.nanoTime at the output). The moving marker shows the offset: film the screen with
+     * sound and read where the marker is when the beep is heard.
+     */
+    private void drawAvSync(Canvas c, int w, int h) {
+        long present = System.nanoTime() + (long) (AV_PIPELINE_FRAMES * 1e9 / refreshHz);
+        long phase = Math.floorMod(present, 1_000_000_000L);
+        boolean flash = phase < AV_FLASH_NS;
+        rect(c, 0, 0, w, h, flash ? W : B);
+
+        double ms = phase / 1e6;
+        if (ms >= 500) ms -= 1000;   // -500 .. +500 ms around the flash
+        float cx = w / 2f, span = w * 0.42f, y = h * 0.6f;
+        int lineCol = flash ? B : W;
+        text.setTextSize(h / 46f);
+        text.setColor(flash ? B : rgb(200, 200, 200));
+        for (int m = -500; m <= 500; m += 50) {
+            float x = cx + span * m / 500f;
+            boolean major = m % 100 == 0;
+            int len = Math.round(h * (m == 0 ? 0.08f : major ? 0.04f : 0.02f));
+            rect(c, Math.round(x) - 1, Math.round(y) - len, Math.round(x) + 2, Math.round(y), lineCol);
+            if (major) label(c, (m > 0 ? "+" : "") + m, x, y + h / 28f, true);
+        }
+        rect(c, Math.round(cx - span), Math.round(y), Math.round(cx + span), Math.round(y) + 3, lineCol);
+        float mx = cx + (float) (span * ms / 500);
+        rect(c, Math.round(mx) - 6, Math.round(y - h * 0.12f), Math.round(mx) + 6, Math.round(y), Color.RED);
+
+        text.setColor(flash ? B : W);
+        text.setTextSize(h / 26f);
+        label(c, "Flash + beep every second", cx, h * 0.3f, true);
+        text.setTextSize(h / 48f);
+        label(c, "Film the screen with sound (slow motion if possible). Where is the red marker when you hear the beep?",
+                cx, h * 0.72f, true);
+        label(c, "Right of 0 = sound is late by that many ms.  Left of 0 = sound is early.", cx, h * 0.72f + h / 32f, true);
+    }
+
+    private void drawColorCycle(Canvas c, int w, int h) {
+        hsv[0] = (float) ((elapsedSeconds() * 24) % 360);   // one full cycle every 15 s
+        rect(c, 0, 0, w, h, Color.HSVToColor(hsv));
+    }
+
+    // ---------------------------------------------------------------- static patterns (new)
+
+    /** Solid gray patches inside 50% line patterns, one per gamma; the matching patch blends in. */
+    private void drawGamma(Canvas c, int w, int h) {
+        rect(c, 0, 0, w, h, B);
+        double[] gammas = {1.8, 2.0, 2.2, 2.4, 2.6};
+        float colW = w / (float) gammas.length, gap = colW * 0.04f;
+        float top = h * 0.27f, bottom = h * 0.72f;
+        pattern.setShader(hLines1);
+        text.setTextSize(h / 32f);
+        for (int i = 0; i < gammas.length; i++) {
+            float l = i * colW + gap, r = (i + 1) * colW - gap;
+            c.drawRect(l, top, r, bottom, pattern);
+            int v = (int) Math.round(255 * Math.pow(0.5, 1 / gammas[i]));
+            float size = (r - l) * 0.5f, mx = (l + r) / 2f, my = (top + bottom) / 2f;
+            fill.setShader(null);
+            fill.setColor(rgb(v, v, v));
+            c.drawRect(mx - size / 2, my - size / 2, mx + size / 2, my + size / 2, fill);
+            text.setColor(W);
+            label(c, String.format(Locale.US, "%.1f", gammas[i]), mx, bottom + h / 18f, true);
+        }
+        caption(c, w, h, "Step back or squint: the patch that blends into its stripes is the TV's gamma (2.2-2.4 is typical).");
+    }
+
+    /** Each primary / secondary color from white (0%) to full saturation (100%) in 10% steps. */
+    private void drawSaturation(Canvas c, int w, int h) {
+        rect(c, 0, 0, w, h, B);
+        int[][] mix = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0}};
+        String[] names = {"Red", "Green", "Blue", "Cyan", "Magenta", "Yellow"};
+        int steps = 11;
+        float x0 = w * 0.1f, cellW = w * 0.86f / steps, y0 = h * 0.3f, cellH = h * 0.5f / mix.length;
+        text.setTextSize(h / 44f);
+        text.setColor(W);
+        for (int s = 0; s < steps; s++) label(c, (s * 10) + "%", x0 + (s + 0.5f) * cellW, y0 - h / 80f, true);
+        for (int r = 0; r < mix.length; r++) {
+            float t = y0 + r * cellH;
+            text.setColor(W);
+            label(c, names[r], w * 0.015f, t + cellH * 0.62f, false);
+            for (int s = 0; s < steps; s++) {
+                int off = Math.round(255 * (1 - s / 10f));
+                int col = rgb(mix[r][0] == 1 ? 255 : off, mix[r][1] == 1 ? 255 : off, mix[r][2] == 1 ? 255 : off);
+                fill.setShader(null);
+                fill.setColor(col);
+                c.drawRect(x0 + s * cellW + 1, t + 1, x0 + (s + 1) * cellW - 1, t + cellH - 1, fill);
+            }
+        }
+        caption(c, w, h, "Every step should look different. Steps merging near 100% = color clipping / over-saturated picture mode.");
+    }
+
+    /** Text from 8 to 32 px in four color pairs: scaler sharpness and readability for signage. */
+    private void drawTextSizes(Canvas c, int w, int h) {
+        int[][] pairs = {{W, B}, {B, W}, {Color.YELLOW, rgb(0, 0, 150)}, {W, rgb(170, 0, 0)}};
+        int[] sizes = {8, 10, 12, 14, 16, 20, 24, 32};
+        float scale = h / 1080f;
+        String sample = "The quick brown fox jumps 0123456789";
+        sans.setTextAlign(Paint.Align.LEFT);
+        for (int q = 0; q < 4; q++) {
+            int l = (q % 2) * w / 2, t = (q / 2) * h / 2;
+            rect(c, l, t, l + w / 2, t + h / 2, pairs[q][1]);
+            sans.setColor(pairs[q][0]);
+            float y = t + (q < 2 ? h * 0.2f : h * 0.04f);
+            for (int sz : sizes) {
+                sans.setTextSize(sz * scale);
+                y += sz * scale * 1.35f;
+                c.drawText(sz + " px  " + sample, l + w * 0.02f, y, sans);
+            }
+        }
     }
 
     private void drawBars(Canvas c, int w, int h) {

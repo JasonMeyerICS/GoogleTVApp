@@ -2,6 +2,7 @@ package local.videoloop;
 
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 import android.os.Process;
 import android.util.Log;
@@ -21,6 +22,10 @@ import java.util.Random;
  *     {@link #channelLabel()} names the speaker that should be playing, for the on-screen label.
  *     Needs a TV / receiver that accepts multichannel PCM over HDMI; otherwise Android downmixes
  *     it to stereo and every speaker is heard from the front.
+ *
+ * A/V sync mode ({@link #setAvSync}) overrides the chosen signal with a 1 kHz beep at every whole
+ * second of System.nanoTime, measured at the audio output using AudioTrack timestamps, to match
+ * the white flash drawn by PatternView.
  *
  * Sine phase is carried across blocks and frequency changes, and beeps have short fades, so there
  * are no clicks. Type and level can be changed while playing.
@@ -55,11 +60,16 @@ final class TonePlayer {
     private static final String[] NAMES_71 = {"Front left", "Center", "Front right", "Side right",
             "Rear right", "Rear left", "Side left", "Subwoofer (LFE)"};
     private static final int LFE_SLOT = 3;
+    /** Internal signal used while the A/V sync pattern is on screen. */
+    private static final int TYPE_AVSYNC = 100;
+    /** Output latency assumed until the AudioTrack reports a real timestamp. */
+    private static final long FALLBACK_LATENCY_NS = 60_000_000L;
 
     private volatile boolean running;
     private volatile int type = TYPE_SWEEP;
     private volatile int levelDbfs = DEFAULT_LEVEL_DBFS;
     private volatile String channelLabel = "";
+    private volatile boolean avSync;
     private Thread thread;
 
     static int clampType(int t) { return t >= 0 && t < TYPE_NAMES.length ? t : TYPE_SWEEP; }
@@ -75,10 +85,17 @@ final class TonePlayer {
 
     int level() { return levelDbfs; }
 
-    String describe() { return TYPE_NAMES[type] + ", " + levelDbfs + " dBFS"; }
+    String describe() {
+        return (avSync ? "A/V sync beep" : TYPE_NAMES[type]) + ", " + levelDbfs + " dBFS";
+    }
+
+    /** While on, play the A/V sync beep instead of the chosen signal. */
+    void setAvSync(boolean on) { avSync = on; }
+
+    private int effectiveType() { return avSync ? TYPE_AVSYNC : type; }
 
     /** Speaker currently playing in the channel checks ("" otherwise). */
-    String channelLabel() { return isPlaying() && hasLabel(type) ? channelLabel : ""; }
+    String channelLabel() { return isPlaying() && !avSync && hasLabel(type) ? channelLabel : ""; }
 
     boolean isPlaying() { return thread != null; }
 
@@ -146,22 +163,49 @@ final class TonePlayer {
         int lastType = -1;
 
         // Outer loop: one AudioTrack per channel layout (stereo, 5.1, 7.1).
+        final AudioTimestamp stamp = new AudioTimestamp();
         while (running) {
-            final int channels = channelCount(type);
+            final int channels = channelCount(effectiveType());
             AudioTrack track;
             try {
                 track = createTrack(channels);
             } catch (RuntimeException e) {
                 Log.w(TAG, "Cannot open " + channels + "-channel audio", e);
                 channelLabel = channels + "-channel audio not supported on this device";
-                while (running && channelCount(type) == channels) sleep(200);
+                while (running && channelCount(effectiveType()) == channels) sleep(200);
                 continue;
             }
             short[] block = new short[BLOCK_FRAMES * channels];
+            long written = 0;   // frames written to this track
             track.play();
 
-            while (running && channelCount(type) == channels) {
-                int t = type;
+            while (running && channelCount(effectiveType()) == channels) {
+                int t = effectiveType();
+                if (t == TYPE_AVSYNC) {
+                    // When will the first frame of this block leave the device?
+                    long present;
+                    if (track.getTimestamp(stamp)) {
+                        present = stamp.nanoTime + (long) ((written - stamp.framePosition) * 1e9 / SAMPLE_RATE);
+                    } else {
+                        long queued = written - (track.getPlaybackHeadPosition() & 0xFFFFFFFFL);
+                        present = System.nanoTime() + (long) (queued * 1e9 / SAMPLE_RATE) + FALLBACK_LATENCY_NS;
+                    }
+                    double amp = Math.pow(10, levelDbfs / 20.0) * Short.MAX_VALUE;
+                    for (int i = 0; i < BLOCK_FRAMES; i++) {
+                        long ph = Math.floorMod(present + (long) (i * 1e9 / SAMPLE_RATE), 1_000_000_000L);
+                        double gain = beep(Math.round(ph * SAMPLE_RATE / 1e9), 0,
+                                PatternView.AV_FLASH_NS / 1e9, beepFade);
+                        phase += twoPi * 1000 / SAMPLE_RATE;
+                        if (phase >= twoPi) phase -= twoPi;
+                        short v = clip(amp * gain * Math.sin(phase));
+                        block[2 * i] = v;
+                        block[2 * i + 1] = v;
+                    }
+                    if (track.write(block, 0, block.length) < 0) { running = false; break; }
+                    written += BLOCK_FRAMES;
+                    lastType = t;
+                    continue;
+                }
                 if (t != lastType) { n = 0; lastType = t; }
                 double amplitude = Math.pow(10, levelDbfs / 20.0) * Short.MAX_VALUE;
                 int[] seq = t == TYPE_71 ? SEQ_71 : SEQ_51;
@@ -225,6 +269,7 @@ final class TonePlayer {
                     running = false;
                     break;
                 }
+                written += BLOCK_FRAMES;
             }
             try {
                 track.pause();
