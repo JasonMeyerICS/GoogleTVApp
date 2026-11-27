@@ -16,13 +16,19 @@ import java.util.Random;
  *   - 1 kHz: steady 1 kHz sine, both channels.
  *   - Pink noise: equal energy per octave, both channels (same RMS as the sine at that level).
  *   - Left / right check: 1 kHz beeps - one beep on the LEFT channel, then two on the RIGHT.
+ *   - 5.1 / 7.1 surround check: pink noise steps around the speakers one at a time (front left,
+ *     center, front right, surrounds, then a 50 Hz tone on the subwoofer / LFE channel).
+ *     {@link #channelLabel()} names the speaker that should be playing, for the on-screen label.
+ *     Needs a TV / receiver that accepts multichannel PCM over HDMI; otherwise Android downmixes
+ *     it to stereo and every speaker is heard from the front.
  *
  * Sine phase is carried across blocks and frequency changes, and beeps have short fades, so there
  * are no clicks. Type and level can be changed while playing.
  */
 final class TonePlayer {
-    static final int TYPE_SWEEP = 0, TYPE_1K = 1, TYPE_PINK = 2, TYPE_LR = 3;
-    static final String[] TYPE_NAMES = {"Sweep 20 Hz-20 kHz", "1 kHz sine", "Pink noise", "Left / right check"};
+    static final int TYPE_SWEEP = 0, TYPE_1K = 1, TYPE_PINK = 2, TYPE_LR = 3, TYPE_51 = 4, TYPE_71 = 5;
+    static final String[] TYPE_NAMES = {"Sweep 20 Hz-20 kHz", "1 kHz sine", "Pink noise",
+            "Left / right check", "5.1 surround check", "7.1 surround check"};
     /** Selectable levels in dBFS. -18 dBFS is the EBU line-up level. */
     static final int[] LEVELS = {-30, -24, -20, -18, -12, -6};
     static final int DEFAULT_LEVEL_DBFS = -18;
@@ -35,13 +41,31 @@ final class TonePlayer {
     private static final int BLOCK_FRAMES = 1024;
     /** Measured RMS of the Paul Kellet pink filter below for unit-variance white noise input. */
     private static final double PINK_RMS = 2.98;
+    private static final double LFE_HZ = 50;
+    /** Surround check: each speaker plays for SPEAKER_ON_S, then SPEAKER_GAP_S of silence. */
+    private static final double SPEAKER_ON_S = 2.0, SPEAKER_GAP_S = 0.5;
+
+    // Android interleaves PCM in channel-mask bit order:
+    //   5.1: FL FR FC LFE BL BR          7.1: FL FR FC LFE BL BR SL SR
+    // Steps go clockwise around the room, subwoofer last.
+    private static final int[] SEQ_51 = {0, 2, 1, 5, 4, 3};
+    private static final String[] NAMES_51 = {"Front left", "Center", "Front right",
+            "Surround right", "Surround left", "Subwoofer (LFE)"};
+    private static final int[] SEQ_71 = {0, 2, 1, 7, 5, 4, 6, 3};
+    private static final String[] NAMES_71 = {"Front left", "Center", "Front right", "Side right",
+            "Rear right", "Rear left", "Side left", "Subwoofer (LFE)"};
+    private static final int LFE_SLOT = 3;
 
     private volatile boolean running;
     private volatile int type = TYPE_SWEEP;
     private volatile int levelDbfs = DEFAULT_LEVEL_DBFS;
+    private volatile String channelLabel = "";
     private Thread thread;
 
     static int clampType(int t) { return t >= 0 && t < TYPE_NAMES.length ? t : TYPE_SWEEP; }
+
+    /** True for signals that need an on-screen speaker label. */
+    static boolean hasLabel(int t) { return t == TYPE_LR || t == TYPE_51 || t == TYPE_71; }
 
     void setType(int t) { type = clampType(t); }
 
@@ -52,6 +76,9 @@ final class TonePlayer {
     int level() { return levelDbfs; }
 
     String describe() { return TYPE_NAMES[type] + ", " + levelDbfs + " dBFS"; }
+
+    /** Speaker currently playing in the channel checks ("" otherwise). */
+    String channelLabel() { return isPlaying() && hasLabel(type) ? channelLabel : ""; }
 
     boolean isPlaying() { return thread != null; }
 
@@ -71,84 +98,149 @@ final class TonePlayer {
             Thread.currentThread().interrupt();
         }
         thread = null;
+        channelLabel = "";
+    }
+
+    private static int channelCount(int t) {
+        return t == TYPE_51 ? 6 : t == TYPE_71 ? 8 : 2;
+    }
+
+    private static int channelMask(int channels) {
+        if (channels == 6) return AudioFormat.CHANNEL_OUT_5POINT1;
+        if (channels == 8) return AudioFormat.CHANNEL_OUT_7POINT1_SURROUND;
+        return AudioFormat.CHANNEL_OUT_STEREO;
+    }
+
+    private static AudioTrack createTrack(int channels) {
+        int mask = channelMask(channels);
+        int minBytes = AudioTrack.getMinBufferSize(SAMPLE_RATE, mask, AudioFormat.ENCODING_PCM_16BIT);
+        return new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build())
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(SAMPLE_RATE)
+                        .setChannelMask(mask)
+                        .build())
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(Math.max(minBytes, BLOCK_FRAMES * channels * 2 * 4))
+                .build();
     }
 
     private void run() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
-        AudioTrack track;
-        try {
-            int minBytes = AudioTrack.getMinBufferSize(SAMPLE_RATE,
-                    AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-            track = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build())
-                    .setAudioFormat(new AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(SAMPLE_RATE)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                            .build())
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(Math.max(minBytes, BLOCK_FRAMES * 4 * 4))
-                    .build();
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Cannot play test tone", e);
-            return;
-        }
 
         final double twoPi = 2 * Math.PI;
         final long sweepFrames = (long) SWEEP_SECONDS * SAMPLE_RATE;
         final double logRatio = Math.log((double) END_HZ / START_HZ);
         final long lrCycle = 3L * SAMPLE_RATE;            // 3 s: one beep left, two beeps right
-        final double fade = 0.005 * SAMPLE_RATE;          // 5 ms beep fade in / out
+        final double beepFade = 0.005 * SAMPLE_RATE;      // 5 ms beep fade in / out
+        final double noiseFade = 0.02 * SAMPLE_RATE;      // 20 ms speaker fade in / out
+        final long stepFrames = Math.round((SPEAKER_ON_S + SPEAKER_GAP_S) * SAMPLE_RATE);
         final Random random = new Random();
-        short[] block = new short[BLOCK_FRAMES * 2];      // interleaved L/R
         long n = 0;
         double phase = 0;
         double b0 = 0, b1 = 0, b2 = 0;                    // pink noise filter state
         int lastType = -1;
 
-        track.play();
+        // Outer loop: one AudioTrack per channel layout (stereo, 5.1, 7.1).
         while (running) {
-            int t = type;
-            if (t != lastType) { n = 0; lastType = t; }
-            double amplitude = Math.pow(10, levelDbfs / 20.0) * Short.MAX_VALUE;
-            for (int i = 0; i < BLOCK_FRAMES; i++) {
-                double left, right;
-                if (t == TYPE_PINK) {
-                    double white = random.nextGaussian();
-                    b0 = 0.99765 * b0 + white * 0.0990460;
-                    b1 = 0.96300 * b1 + white * 0.2965164;
-                    b2 = 0.57000 * b2 + white * 1.0526913;
-                    double pink = (b0 + b1 + b2 + white * 0.1848) / PINK_RMS;   // unit RMS
-                    left = right = pink * Math.sqrt(0.5);                      // RMS of a sine at this level
-                } else {
-                    double freq = t == TYPE_SWEEP ? START_HZ * Math.exp(logRatio * n / sweepFrames) : 1000;
-                    phase += twoPi * freq / SAMPLE_RATE;
-                    if (phase >= twoPi) phase -= twoPi;
-                    double s = Math.sin(phase);
-                    if (t == TYPE_LR) {
-                        left = s * beep(n, 0.00, 0.50, fade);
-                        right = s * (beep(n, 1.00, 1.25, fade) + beep(n, 1.40, 1.65, fade));
-                    } else {
-                        left = right = s;
-                    }
-                }
-                block[2 * i] = clip(amplitude * left);
-                block[2 * i + 1] = clip(amplitude * right);
-                n++;
-                if (t == TYPE_SWEEP && n >= sweepFrames) n = 0;   // start the next sweep
-                if (t == TYPE_LR && n >= lrCycle) n = 0;
+            final int channels = channelCount(type);
+            AudioTrack track;
+            try {
+                track = createTrack(channels);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Cannot open " + channels + "-channel audio", e);
+                channelLabel = channels + "-channel audio not supported on this device";
+                while (running && channelCount(type) == channels) sleep(200);
+                continue;
             }
-            if (track.write(block, 0, block.length) < 0) break;   // blocks while the buffer is full
+            short[] block = new short[BLOCK_FRAMES * channels];
+            track.play();
+
+            while (running && channelCount(type) == channels) {
+                int t = type;
+                if (t != lastType) { n = 0; lastType = t; }
+                double amplitude = Math.pow(10, levelDbfs / 20.0) * Short.MAX_VALUE;
+                int[] seq = t == TYPE_71 ? SEQ_71 : SEQ_51;
+                String[] names = t == TYPE_71 ? NAMES_71 : NAMES_51;
+
+                for (int i = 0; i < BLOCK_FRAMES; i++) {
+                    int base = i * channels;
+                    if (channels > 2) {
+                        // Surround check: one speaker at a time.
+                        for (int c = 0; c < channels; c++) block[base + c] = 0;
+                        int step = (int) (n / stepFrames);
+                        int slot = seq[step];
+                        double gain = beep(n % stepFrames, 0, SPEAKER_ON_S, noiseFade);
+                        double s;
+                        if (slot == LFE_SLOT) {
+                            phase += twoPi * LFE_HZ / SAMPLE_RATE;
+                            if (phase >= twoPi) phase -= twoPi;
+                            s = Math.sin(phase);
+                        } else {
+                            double white = random.nextGaussian();
+                            b0 = 0.99765 * b0 + white * 0.0990460;
+                            b1 = 0.96300 * b1 + white * 0.2965164;
+                            b2 = 0.57000 * b2 + white * 1.0526913;
+                            s = (b0 + b1 + b2 + white * 0.1848) / PINK_RMS * Math.sqrt(0.5);
+                        }
+                        block[base + slot] = clip(amplitude * gain * s);
+                        if (i == 0) channelLabel = names[step];
+                        n++;
+                        if (n >= stepFrames * seq.length) n = 0;
+                        continue;
+                    }
+
+                    double left, right;
+                    if (t == TYPE_PINK) {
+                        double white = random.nextGaussian();
+                        b0 = 0.99765 * b0 + white * 0.0990460;
+                        b1 = 0.96300 * b1 + white * 0.2965164;
+                        b2 = 0.57000 * b2 + white * 1.0526913;
+                        double pink = (b0 + b1 + b2 + white * 0.1848) / PINK_RMS;   // unit RMS
+                        left = right = pink * Math.sqrt(0.5);                      // RMS of a sine at this level
+                    } else {
+                        double freq = t == TYPE_SWEEP ? START_HZ * Math.exp(logRatio * n / sweepFrames) : 1000;
+                        phase += twoPi * freq / SAMPLE_RATE;
+                        if (phase >= twoPi) phase -= twoPi;
+                        double s = Math.sin(phase);
+                        if (t == TYPE_LR) {
+                            left = s * beep(n, 0.00, 0.50, beepFade);
+                            right = s * (beep(n, 1.00, 1.25, beepFade) + beep(n, 1.40, 1.65, beepFade));
+                            if (i == 0) channelLabel = n < SAMPLE_RATE ? "Left (1 beep)" : "Right (2 beeps)";
+                        } else {
+                            left = right = s;
+                        }
+                    }
+                    block[base] = clip(amplitude * left);
+                    block[base + 1] = clip(amplitude * right);
+                    n++;
+                    if (t == TYPE_SWEEP && n >= sweepFrames) n = 0;   // start the next sweep
+                    if (t == TYPE_LR && n >= lrCycle) n = 0;
+                }
+                if (track.write(block, 0, block.length) < 0) {   // blocks while the buffer is full
+                    running = false;
+                    break;
+                }
+            }
+            try {
+                track.pause();
+                track.flush();
+            } catch (IllegalStateException ignored) {
+            }
+            track.release();
         }
+    }
+
+    private static void sleep(long ms) {
         try {
-            track.pause();
-            track.flush();
-        } catch (IllegalStateException ignored) {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
-        track.release();
     }
 
     /** Gain 0..1 for a beep from start to end seconds, with linear fades. */

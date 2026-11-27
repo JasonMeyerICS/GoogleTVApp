@@ -5,10 +5,15 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.view.Display;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.Locale;
@@ -35,6 +40,8 @@ public class TestPatternActivity extends Activity {
 
     private PatternView view;
     private MenuPanel menu;
+    /** Big label naming the speaker that should be playing during the channel checks. */
+    private TextView speaker;
     private int index = 0;
     private boolean paused = false;
     private int seconds = 10;
@@ -43,6 +50,19 @@ public class TestPatternActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable advance = () -> { show(index + 1); schedule(); };
+    private final Runnable speakerTick = new Runnable() {
+        @Override
+        public void run() {
+            String label = tone.channelLabel();
+            if (label.isEmpty()) {
+                speaker.setVisibility(View.GONE);
+            } else {
+                if (!label.contentEquals(speaker.getText())) speaker.setText(label);
+                speaker.setVisibility(View.VISIBLE);
+            }
+            handler.postDelayed(this, 100);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -52,6 +72,19 @@ public class TestPatternActivity extends Activity {
         view = new PatternView(this);
         root.addView(view, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        speaker = new TextView(this);
+        speaker.setTextColor(Color.WHITE);
+        speaker.setTextSize(44);
+        speaker.setTypeface(Typeface.DEFAULT_BOLD);
+        speaker.setGravity(Gravity.CENTER);
+        speaker.setBackgroundColor(Color.argb(200, 0, 0, 0));
+        speaker.setPadding(64, 24, 64, 24);
+        speaker.setVisibility(View.GONE);
+        FrameLayout.LayoutParams speakerLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        speakerLp.bottomMargin = 160;
+        root.addView(speaker, speakerLp);
         menu = new MenuPanel(this, MenuSections.title(this, "Test Patterns"), this::buildMenu);
         root.addView(menu, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -71,6 +104,7 @@ public class TestPatternActivity extends Activity {
         if (Prefs.toneEnabled(this)) tone.start();
         show(index);
         schedule();
+        handler.post(speakerTick);
     }
 
     @Override
@@ -78,7 +112,9 @@ public class TestPatternActivity extends Activity {
         super.onPause();
         menu.close();
         handler.removeCallbacks(advance);
+        handler.removeCallbacks(speakerTick);
         tone.stop();
+        speaker.setVisibility(View.GONE);
     }
 
     @Override
