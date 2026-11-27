@@ -27,10 +27,16 @@ public class BootReceiver extends BroadcastReceiver {
         final Handler handler = new Handler(Looper.getMainLooper());
         // Give the Google TV home screen a few seconds to settle so it doesn't cover us.
         handler.postDelayed(() -> {
-            boolean patterns = Prefs.MODE_PATTERNS.equals(Prefs.mode(app));
-            if (Prefs.quickReplugArmed(app)) {
-                patterns = !patterns;   // last run was cut short on purpose: switch modes
-                Log.i(TAG, "Quick re-plug detected, switching to " + (patterns ? "patterns" : "video"));
+            String bootMode = Prefs.bootMode(app);
+            boolean patterns;
+            if (Prefs.BOOT_LAST.equals(bootMode)) {
+                patterns = Prefs.MODE_PATTERNS.equals(Prefs.mode(app));
+                if (Prefs.quickReplugEnabled(app) && Prefs.quickReplugArmed(app)) {
+                    patterns = !patterns;   // last run was cut short on purpose: switch modes
+                    Log.i(TAG, "Quick re-plug detected, switching to " + (patterns ? "patterns" : "video"));
+                }
+            } else {
+                patterns = Prefs.BOOT_PATTERNS.equals(bootMode);   // fixed start mode (set in the menu)
             }
             Prefs.setMode(app, patterns ? Prefs.MODE_PATTERNS : Prefs.MODE_VIDEO);
             Prefs.setQuickReplugArmed(app, true);

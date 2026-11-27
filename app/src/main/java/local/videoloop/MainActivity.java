@@ -8,7 +8,6 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -32,19 +31,17 @@ import androidx.media3.ui.PlayerView;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Full-screen player that loops every video it finds, forever.
  *
- * Video folders (both are scanned, files play in alphabetical order):
+ * Video folders (both are scanned, files play in alphabetical order), see {@link Util#videoDirs}:
  *   /sdcard/Android/data/local.videoloop/files/videos   (no permission needed; install.bat uses this)
  *   /sdcard/Movies/Autoplay                             (needs the "videos" permission)
  *
- * Remote: Right / Next = next video, Left / Previous = previous video, OK = pause / resume.
+ * Remote: Right / Next = next video, Left / Previous = previous video, OK / Menu = control menu,
+ * Play/Pause = pause / resume.
  * The folder is re-scanned at the end of every loop, so new files are picked up automatically.
  * If there are no videos at all, it switches to Test Patterns instead.
  *
@@ -54,8 +51,6 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
     private static final String TAG = "VideoLoop";
-    private static final List<String> EXTENSIONS = Arrays.asList(
-            ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".3gp", ".ts", ".avi");
     private static final long RETRY_EMPTY_MS = 10_000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -63,6 +58,7 @@ public class MainActivity extends Activity {
     private final Runnable playNextRunnable = this::playNext;
 
     private ExoPlayer player;
+    private MenuPanel menu;
     private TextView message;
     private TextView warning;
     private final Runnable hideWarning = () -> warning.setVisibility(View.GONE);
@@ -91,6 +87,7 @@ public class MainActivity extends Activity {
 
         PlayerView playerView = new PlayerView(this);
         playerView.setUseController(false);
+        playerView.setFocusable(false);
         playerView.setPlayer(player);
         root.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
@@ -115,6 +112,10 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
 
+        menu = new MenuPanel(this, MenuSections.title(this, "Video Loop"), this::buildMenu);
+        root.addView(menu, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         setContentView(root);
 
         player.addListener(new Player.Listener() {
@@ -124,6 +125,11 @@ public class MainActivity extends Activity {
                     errorsInARow = 0;
                     playNext();
                 }
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                menu.refresh();   // keep the Play / Pause label current
             }
 
             @Override
@@ -160,6 +166,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        menu.close();
         handler.removeCallbacks(playNextRunnable);
         player.stop();
     }
@@ -181,28 +188,108 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (menu.onKey(event)) return true;
+        if (event.getAction() == KeyEvent.ACTION_DOWN) menu.poke();   // show the faint menu icon
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_RIGHT:
             case KeyEvent.KEYCODE_MEDIA_NEXT:
             case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
-                playNext();
+                next();
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
             case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
             case KeyEvent.KEYCODE_MEDIA_REWIND:
-                index -= 2;
-                playNext();
+                previous();
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+            case KeyEvent.KEYCODE_MENU:
+                event.startTracking();   // opens the menu on release
+                return true;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                player.setPlayWhenReady(!player.getPlayWhenReady());
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) player.play();
+                else if (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) player.pause();
+                else togglePause();
                 return true;
             default:
                 return super.onKeyDown(keyCode, event);
         }
     }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+            case KeyEvent.KEYCODE_MENU:
+                if (event.isTracking() && !event.isCanceled()) menu.open();
+                return true;
+            default:
+                return super.onKeyUp(keyCode, event);
+        }
+    }
+
+    // ---------------------------------------------------------------- menu
+
+    private void buildMenu(MenuPanel.Page p) {
+        p.header("Video Loop");
+        p.action(player.getPlayWhenReady() ? "Pause" : "Play", this::togglePause);
+        p.action("Next video", this::next);
+        p.action("Previous video", this::previous);
+        p.action("Restart this video", () -> player.seekTo(0));
+        p.page("Jump to video", playlist.isEmpty() ? "" : (index + 1) + " of " + playlist.size(),
+                this::buildVideoList);
+        p.action("Reload videos folder", this::reload);
+
+        p.header("Mode");
+        p.action("Switch to Test Patterns", this::switchToPatterns);
+
+        MenuSections.addStartupAndAbout(this, p);
+    }
+
+    private void buildVideoList(MenuPanel.Page p) {
+        p.header(playlist.size() + " videos");
+        for (int i = 0; i < playlist.size(); i++) {
+            final int target = i;
+            p.action((i == index ? "» " : "") + playlist.get(i).getName(), () -> {
+                index = target - 1;
+                playNext();
+                menu.close();
+            });
+            if (i == index) p.selectLast();
+        }
+    }
+
+    private void togglePause() {
+        player.setPlayWhenReady(!player.getPlayWhenReady());
+    }
+
+    private void next() {
+        playNext();
+    }
+
+    private void previous() {
+        index -= 2;
+        playNext();
+    }
+
+    private void reload() {
+        playlist.clear();
+        index = -1;
+        playNext();
+    }
+
+    // ---------------------------------------------------------------- playback
 
     private void playNext() {
         handler.removeCallbacks(playNextRunnable);
@@ -217,8 +304,9 @@ public class MainActivity extends Activity {
                 return;
             }
             // Still waiting for the storage permission: the Movies folder may hold videos.
-            showMessage("No videos found.\n\nCopy videos to:\n" + videoDirs().get(0).getAbsolutePath()
-                    + "\nor\n" + videoDirs().get(1).getAbsolutePath()
+            List<File> dirs = Util.videoDirs(this);
+            showMessage("No videos found.\n\nCopy videos to:\n" + dirs.get(0).getAbsolutePath()
+                    + "\nor\n" + dirs.get(1).getAbsolutePath()
                     + "\n\n(install.bat does this for you)");
             handler.postDelayed(playNextRunnable, RETRY_EMPTY_MS);
             return;
@@ -234,39 +322,23 @@ public class MainActivity extends Activity {
         player.setMediaItem(MediaItem.fromUri(Uri.fromFile(f)));
         player.prepare();
         player.play();
+        menu.refresh();
     }
 
-    /** No videos to play: show the test patterns instead of an empty screen. */
+    /** No videos to play (or chosen in the menu): show the test patterns. */
     private void switchToPatterns() {
         if (switchedToPatterns) return;
         switchedToPatterns = true;
-        Log.i(TAG, "No videos found, switching to test patterns");
+        Log.i(TAG, "Switching to test patterns");
+        menu.close();
         startActivity(new Intent(this, TestPatternActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         finish();
     }
 
     private void scan() {
         playlist.clear();
-        for (File dir : videoDirs()) {
-            File[] files = dir.listFiles();
-            if (files == null) continue;
-            for (File f : files) {
-                String name = f.getName().toLowerCase(Locale.ROOT);
-                int dot = name.lastIndexOf('.');
-                if (f.isFile() && !name.startsWith(".") && dot >= 0 && EXTENSIONS.contains(name.substring(dot))) {
-                    playlist.add(f);
-                }
-            }
-        }
-        Collections.sort(playlist, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        playlist.addAll(Util.scanVideos(this));
         Log.i(TAG, "Found " + playlist.size() + " video(s)");
-    }
-
-    private List<File> videoDirs() {
-        File appDir = getExternalFilesDir("videos"); // created automatically
-        if (appDir == null) appDir = new File(getFilesDir(), "videos");
-        File movies = new File(Environment.getExternalStorageDirectory(), "Movies/Autoplay");
-        return Arrays.asList(appDir, movies);
     }
 
     private String currentName() {
@@ -313,5 +385,4 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{perm}, 1);
         }
     }
-
 }

@@ -11,8 +11,8 @@ android {
         applicationId 'local.videoloop'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '2.0'
         // Chromecast with Google TV is 32-bit ARM; keep 64-bit ARM for newer Google TV devices.
         // Drops the x86 copies of the FFmpeg native libraries to keep the APK small.
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }

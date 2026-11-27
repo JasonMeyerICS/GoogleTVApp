@@ -127,6 +127,10 @@ public class PatternView extends View {
 
     void toggleTimer() { timer = !timer; invalidate(); }
 
+    boolean overlayVisible() { return overlay; }
+
+    boolean timerVisible() { return timer; }
+
     void resetTimer() { timerStartNanos = System.nanoTime(); timerFrames = 0; invalidate(); }
 
     // ---------------------------------------------------------------- drawing
