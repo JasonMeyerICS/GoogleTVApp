@@ -2,7 +2,10 @@
 
 A small Android TV app that runs on the Chromecast itself. When the Chromecast boots, it plays
 every video in its folder full-screen, in a loop, forever. It also has a **Test Patterns** mode
-for checking signal quality, with an audio frequency sweep and a sync timer.
+for checking signal quality, with 27 built-in patterns, audio tests (including 5.1 / 7.1 surround
+checks) and a sync timer.
+
+**Current version: 2.0.** The version and device details are on the menu's About page.
 
 It is built for unattended screens: **no remote and no Wi-Fi are needed** once it is installed.
 
@@ -10,8 +13,12 @@ It is built for unattended screens: **no remote and no Wi-Fi are needed** once i
 - Plays MP4, MKV, WebM, MOV, TS, AVI, M4V and 3GP (H.264 / H.265 / VP9).
 - Plays audio in AAC, AC3, **E-AC3 (Dolby Digital Plus)**, DTS and TrueHD on any TV. Dolby and
   DTS audio is decoded inside the app (FFmpeg) when the HDMI sink only accepts PCM.
-- Has a built-in test-pattern generator with a 20 Hz–20 kHz audio sweep.
+- Has a built-in test-pattern generator with audio sweeps, tones, pink noise, and left/right,
+  5.1 and 7.1 speaker checks.
+- Has an on-screen **remote menu** for every control: mode switching, jump lists, startup
+  options and an About page.
 - Switches modes **without a remote** using a quick re-plug.
+- Reopens itself automatically after an app update.
 
 ---
 
@@ -21,14 +28,15 @@ It is built for unattended screens: **no remote and no Wi-Fi are needed** once i
 2. [Get the APK](#1-get-the-apk)
 3. [Prepare the Chromecast](#2-prepare-the-chromecast)
 4. [Install](#3-install-with-installbat)
-5. [Using Video Loop](#using-video-loop)
-6. [Test Patterns mode](#test-patterns-mode)
-7. [Switching modes without a remote](#switching-modes-without-a-remote)
-8. [Updating videos or the app](#updating-videos-or-the-app)
-9. [Other ways to install](#other-ways-to-install)
-10. [Uninstalling](#uninstalling)
-11. [Troubleshooting](#troubleshooting)
-12. [For developers](#for-developers)
+5. [The remote menu](#the-remote-menu)
+6. [Using Video Loop](#using-video-loop)
+7. [Test Patterns mode](#test-patterns-mode)
+8. [Switching modes and startup options](#switching-modes-and-startup-options)
+9. [Updating videos or the app](#updating-videos-or-the-app)
+10. [Other ways to install](#other-ways-to-install)
+11. [Uninstalling](#uninstalling)
+12. [Troubleshooting](#troubleshooting)
+13. [For developers](#for-developers)
 
 ---
 
@@ -113,6 +121,27 @@ When it finishes you can unplug the PC. From then on the Chromecast only needs p
 
 ---
 
+## The remote menu
+
+A remote is optional. When you use one, a faint round menu icon appears in the top-right corner
+for 10 seconds.
+
+- **Open the menu:** press **OK** (or the Menu key).
+- **Use the menu:** Up/Down moves between rows, Left/Right changes a setting, and OK selects.
+- **Close it:** press Back (or Menu). It also closes by itself after 20 seconds without a key
+  press.
+
+| Section | What it does |
+|---|---|
+| Playback | Play/pause, next, previous, restart, **Jump to** any video or pattern from a list |
+| Pattern settings | Time per pattern, restart at pattern 1, info box and sync timer on/off, reset the timer |
+| Audio test | Tone on/off, signal type, level (-30 to -6 dBFS). All are remembered. |
+| Mode | Switch between Video Loop and Test Patterns |
+| Startup | Which mode to start in at boot, and whether the quick re-plug switch is used |
+| About | App version and build, device, video output (resolution, Hz, HDR), HDMI audio formats the TV accepts, video/image counts, free space, network and IP address |
+
+---
+
 ## Using Video Loop
 
 Videos play full-screen in alphabetical order and loop forever. Name files `01-…`, `02-…` to
@@ -122,7 +151,8 @@ control the order. Subtitles are turned off.
 |---|---|
 | Right | Next video |
 | Left | Previous video |
-| OK / Play-Pause | Pause / resume |
+| OK | Open the [menu](#the-remote-menu) |
+| Play-Pause | Pause / resume |
 | Home | Leave the app. Open **Video Loop** from the Apps row to come back. |
 
 If a file has audio the Chromecast can't play, a warning appears at the bottom of the screen for
@@ -146,24 +176,46 @@ Shows a new pattern every 10 seconds (you can change this) in a loop:
 - 1-pixel checkerboard and lines (sharpness / scaling)
 - chroma test (4:4:4 vs 4:2:0)
 - full red / green / blue / white / black fields (dead pixels, uniformity)
-- a motion test with an fps counter (dropped frames, HDMI dropouts)
+- motion tests: an fps counter, a frame-skip checker, panning bars and a ticker (judder),
+  motion-blur speeds and an animated zone plate
+- **A/V sync:** a white flash on screen together with a beep, once a second (the beep plays on
+  this pattern even when the tone is off)
+- 5%, 20% and 50% gray fields (uniformity, clouding)
+- gamma check, saturation steps and small-text readability
+- a slow color cycle (OLED care)
 - then your own images from the `patterns` folder (also read from `/sdcard/Pictures/TestPatterns`)
+
+That makes 27 built-in patterns. Use **Jump to pattern** in the menu to go straight to one.
 
 | Remote key | Action |
 |---|---|
 | Right / Left | Next / previous pattern |
-| OK | Pause on the current pattern |
+| OK | Open the [menu](#the-remote-menu) (pause, jump list, audio and other settings) |
+| Menu | Open the menu |
+| Info | Show / hide the info box |
 | Up / Down | More / less time per pattern: 3, 5, 10, 15, 30, 60 or 120 s (remembered) |
 | Hold Up | Show / hide the info box (output resolution and refresh rate) |
 | Hold Down | Show / hide the sync timer |
-| Hold OK | Turn the audio sweep on / off (remembered) |
+| Hold OK | Turn the audio test on / off (remembered) |
 | Back | Restart at the first pattern and reset the timer |
 | Home | Leave the app |
 
-**Audio sweep:** a sine sweep from 20 Hz to 20 kHz (logarithmic, 10 s, repeating) at
--18 dBFS (EBU line-up level) on both channels. It is **on by default**, so it works with no
-remote. Use it to check that audio reaches the TV or receiver, and to listen for rattles,
-dropouts or missing bass/treble.
+**Audio test:** it is **on by default**, so it works with no remote. Choose the signal and level
+in the menu under *Audio test*. Both are remembered. The default is the sweep at -18 dBFS (EBU
+line-up level).
+
+| Signal | Use it to |
+|---|---|
+| Sweep 20 Hz–20 kHz | Check that audio reaches the TV or receiver, and listen for rattles, dropouts or missing bass/treble. It is logarithmic, lasts 10 s and repeats. |
+| 1 kHz sine | Get a steady reference tone for setting levels. |
+| Pink noise | Do speaker level matching and room checks. |
+| Left / right check | Check left and right. Left plays one beep, right plays two, and the screen names the side. |
+| 5.1 surround check | Check each speaker in turn with 2 s of pink noise: front left, center, front right, surround right, surround left, then the subwoofer with a 50 Hz tone. The speaker's name is shown in large text. |
+| 7.1 surround check | Same as 5.1, with separate side and rear surround pairs. |
+
+The surround checks send real multichannel PCM over HDMI. The TV or receiver must accept 6- or
+8-channel PCM; About shows the channel count it reports. If it doesn't, the screen shows
+"N-channel audio not supported".
 
 **Sync timer:** a large count-up timer (HH:MM:SS.mmm) with a frame number and the time of day.
 To measure delay, photograph the TV next to another screen in one shot and compare the two
@@ -175,18 +227,26 @@ internet at some point to set their clocks.
 
 ---
 
-## Switching modes without a remote
+## Switching modes and startup options
 
-Google TV only shows one tile per app, so **Test Patterns** may not appear in the Apps row. To
-switch between Video Loop and Test Patterns, do a **quick re-plug**:
+With a remote, open the menu and choose **Mode > Switch to …**.
+
+Google TV only shows one tile per app, so **Test Patterns** may not appear in the Apps row.
+Without a remote, switch between Video Loop and Test Patterns with a **quick re-plug**:
 
 1. Power on the Chromecast and wait for the video or pattern to appear.
 2. **Within 2 minutes**, unplug the power and plug it back in.
 3. It boots into the **other** mode.
 
 If the Chromecast has been running for more than 2 minutes (for example, after a normal power
-outage), it boots back into the **same** mode. With a remote, you can also open either app
-from the Apps row. The Chromecast always boots into whichever mode was used last.
+outage), it boots back into the **same** mode.
+
+**Startup options** (menu > Startup):
+
+| Setting | Values |
+|---|---|
+| Start in | **Last used** (default), **Video Loop** or **Test Patterns**. A fixed mode always boots into that mode. |
+| Quick re-plug switch | On (default) / Off. It only applies when *Start in* is *Last used*. Turn it off if the power may flicker soon after boot. |
 
 ---
 
@@ -194,6 +254,8 @@ from the Apps row. The Chromecast always boots into whichever mode was used last
 
 - **Change videos:** update the `videos` folder on the PC and run `install.bat` again.
 - **Update the app:** replace the APK and run `install.bat` again. Settings and videos are kept.
+  Installing an update closes the running app, so the app reopens itself in the same mode when
+  the install finishes.
 
 > **Signing note:** Android only installs an update over an existing copy if both APKs were
 > signed with the same key. Debug builds are signed with a key unique to each PC, and to each
@@ -250,7 +312,9 @@ platform-tools\adb uninstall local.videoloop
 | Static or crackling audio | The app streams audio without dropouts. Check the HDMI cable, receiver or TV audio settings. |
 | Screensaver appears | Run `install.bat` again. |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | See the [signing note](#updating-videos-or-the-app). |
-| Test Patterns tile is missing | Expected on Google TV. Use the [quick re-plug](#switching-modes-without-a-remote). |
+| Test Patterns tile is missing | Expected on Google TV. Use the menu or the [quick re-plug](#switching-modes-and-startup-options). |
+| Screen goes black when the TV is turned off or switched to another input, and looks frozen | Nothing is wrong. The TV sends an HDMI-CEC standby command and the Chromecast sleeps with it. When the TV comes back the Chromecast wakes and the app carries on. To keep it running regardless, turn off Settings > Display & Sound > **HDMI-CEC** on the Chromecast. The TV remote will then no longer control it. |
+| Surround check says "not supported" | The TV or receiver doesn't accept multichannel PCM over HDMI. Connect an AV receiver that does, or check the TV's audio output setting. |
 
 ---
 
@@ -265,10 +329,14 @@ platform-tools\adb uninstall local.videoloop
 | File | Purpose |
 |---|---|
 | `MainActivity.java` | Video playlist player (ExoPlayer). Retries on errors and skips to Test Patterns when there are no videos. |
-| `TestPatternActivity.java` | Pattern rotation, remote keys, timing |
-| `PatternView.java` | Draws the built-in patterns, info box and sync timer |
-| `TonePlayer.java` | Streams the audio sweep with AudioTrack |
-| `BootReceiver.java` | Starts the last-used mode at boot. Handles the quick re-plug toggle. |
+| `TestPatternActivity.java` | Pattern rotation, remote keys, timing, menu contents |
+| `PatternView.java` | Draws the 27 built-in patterns, info box and sync timer |
+| `TonePlayer.java` | Streams the audio tests with AudioTrack: sweep, sine, pink noise, L/R, 5.1/7.1 and the A/V sync beep |
+| `MenuPanel.java` | Remote menu overlay: faint icon, slide-in panel, pages and key handling |
+| `MenuSections.java` | Startup and About sections shared by both modes |
+| `AboutInfo.java` | Builds the About page (version, display, HDMI audio, storage, network) |
+| `Util.java` | Folder scanning and full-screen helpers |
+| `BootReceiver.java` | Starts the right mode at boot and handles the quick re-plug toggle. Reopens the app after an update. |
 | `Prefs.java` | Saved settings. Uses `commit()` because power can be pulled at any time. |
 | `install.bat` | One-click install and video copy |
 | `.github/workflows/build.yml` | CI build that uploads the debug APK as an artifact |

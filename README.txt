@@ -2,10 +2,26 @@ VIDEO LOOP for Chromecast with Google TV
 ========================================
 A tiny app that runs on the Chromecast itself: it starts when the Chromecast
 boots and plays every video in its folder full-screen, in a loop, forever.
-No PC needed once it's installed.
+No PC needed once it's installed. Version 2.0.
 
-Remote: Right = next video, Left = previous, OK = pause/resume.
-Home leaves the app; open "Video Loop" from the Apps row to resume.
+Remote: Right = next video, Left = previous, Play/Pause = pause/resume,
+OK = open the menu. Home leaves the app; open "Video Loop" from the Apps
+row to resume.
+
+REMOTE MENU (v2.0)
+   When you use the remote, a faint round icon shows in the top-right corner.
+   Press OK (or Menu) to open the menu. Up/Down = move, Left/Right = change,
+   OK = select, Back = close. It closes by itself after 20 seconds.
+   The menu has: play/pause/next/previous, a "Jump to" list of every video
+   or pattern, pattern timing and display options, audio test signal and
+   level, switch mode (Video Loop / Test Patterns), startup options, and an
+   About page (version, display, HDMI audio formats, storage, network/IP).
+
+   STARTUP OPTIONS: "Start in" = Last used (default), Video Loop, or Test
+   Patterns. "Quick re-plug switch" = On (default) / Off; it only applies
+   when starting in the last used mode.
+
+   After an app update the app reopens itself in the same mode.
 
 1) BUILD THE APK (pick one)
    A. Android Studio (free): File > Open > this folder. Wait for the sync to
@@ -30,9 +46,14 @@ TEST PATTERNS (signal quality)
      color bars, grayscale & color ramps (banding), black level, white
      clipping, crosshatch geometry, overscan border, 1-px checkerboard and
      lines (sharpness/scaling), chroma 4:4:4 vs 4:2:0, full red/green/blue/
-     white/black fields (dead pixels, uniformity), and a motion test with an
-     fps counter (dropped frames / HDMI dropouts).
-   Remote: Right/Left = next/previous, OK = pause on the current pattern,
+     white/black fields (dead pixels, uniformity), a motion test with an
+     fps counter (dropped frames / HDMI dropouts), frame-skip checker,
+     panning bars & ticker (judder), motion blur speeds, animated zone
+     plate, A/V sync (flash + beep once a second), 5/20/50% gray fields,
+     gamma check, saturation steps, small-text readability, and a color
+     cycle (OLED care). 27 built-in patterns in all.
+   Remote: Right/Left = next/previous, OK = open the menu (pause, jump to a
+   pattern, audio and other settings), Info = info box on/off,
    Up/Down = more/less time per pattern (3, 5, 10, 15, 30, 60 or 120 s;
    remembered across reboots),
    hold Up = hide/show the info box (output resolution, refresh rate),
@@ -40,12 +61,17 @@ TEST PATTERNS (signal quality)
    Back = restart at the first pattern and reset the timer to zero.
    Home leaves the app.
 
-   AUDIO TEST SWEEP: a sine-wave frequency sweep from 20 Hz up to 20 kHz
-   (logarithmic, 10 seconds, then it starts again) at -18 dBFS (EBU line-up
-   level) on both left and right channels plays while Test Patterns is open.
-   It is on by default (this setting is remembered across reboots), so it
-   works with no remote. Use it to check that audio reaches the TV /
-   receiver and to hear rattles, dropouts or missing bass/treble.
+   AUDIO TEST: plays while Test Patterns is open. On by default (remembered
+   across reboots), so it works with no remote. The default is a 20 Hz-20 kHz
+   sine sweep (logarithmic, 10 seconds, repeating) at -18 dBFS (EBU line-up
+   level). Pick another signal and level in the menu under Audio test:
+     Sweep 20 Hz-20 kHz, 1 kHz sine, Pink noise,
+     Left/right check (left = 1 beep, right = 2 beeps),
+     5.1 surround check and 7.1 surround check (pink noise on each speaker
+     in turn, 50 Hz tone on the subwoofer; the speaker name is shown on
+     screen). The surround checks need a TV/receiver that accepts 6- or
+     8-channel PCM over HDMI; otherwise the screen says "not supported".
+   Levels: -30, -24, -20, -18, -12 or -6 dBFS.
 
    SYNC TIMER: a large count-up timer (HH:MM:SS.mmm) sits at the top of every
    pattern and image, with a frame number and the time of day under it. It
@@ -71,6 +97,11 @@ TEST PATTERNS (signal quality)
    back to video mode.
    Note: Google TV draws apps at 1920x1080 and upscales to 4K, so on a 4K
    output the 1-px patterns are scaled; the info box warns when that happens.
+
+BLACK SCREEN WHEN THE TV IS OFF: when the TV is turned off or switched to
+another input, it tells the Chromecast to sleep (HDMI-CEC). This is normal;
+the app carries on when the TV comes back. To keep it running regardless,
+turn off Settings > Display & Sound > HDMI-CEC on the Chromecast.
 
 To change the videos later, update the "videos" folder and run install.bat again.
 
